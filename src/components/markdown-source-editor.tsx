@@ -3,13 +3,22 @@
 import { markdown } from '@codemirror/lang-markdown'
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
-import CodeMirror, { EditorView } from '@uiw/react-codemirror'
+import CodeMirror, {
+  Compartment,
+  EditorView,
+  Prec,
+  keymap,
+  type ViewUpdate,
+} from '@uiw/react-codemirror'
+import { MessageSquareQuote } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   RESUME_ACCENT_PALETTES,
   useAppearanceConfig,
 } from '@/lib/appearance-config'
+import { detectSectionAtLine } from '@/lib/resume-sections'
+import type { SelectedResumeQuote } from '@/lib/types'
 
 function buildHighlightStyle(isDark: boolean, accentColor: string) {
   return HighlightStyle.define([
@@ -161,15 +170,118 @@ const PLACEHOLDER_TEXT = `文首直接写姓名和联系方式（无需加 ## �
 ## 技能
 ...`
 
+type FloatingSelectionState = {
+  quote: SelectedResumeQuote
+  top: number
+  left: number
+}
+
+function extractSelectionQuote(view: EditorView): SelectedResumeQuote | null {
+  const { main } = view.state.selection
+  if (main.empty) return null
+  const text = view.state.sliceDoc(main.from, main.to)
+  if (!text.trim()) return null
+
+  const startLine = view.state.doc.lineAt(main.from).number
+  const endLine = view.state.doc.lineAt(Math.max(main.from, main.to - 1)).number
+  const section = detectSectionAtLine(view.state.doc.toString(), startLine)
+
+  return {
+    id: `${startLine}-${endLine}-${text.length}-${crypto.randomUUID().slice(0, 6)}`,
+    text,
+    startLine,
+    endLine,
+    section,
+  }
+}
+
+export function isMacPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+}
+
 export function MarkdownSourceEditor({
   value,
   onChange,
+  onQuoteToChat,
+  onSelectionChange,
 }: {
   value: string
   onChange: (next: string) => void
+  onQuoteToChat?: (quote: SelectedResumeQuote) => void
+  onSelectionChange?: (quote: SelectedResumeQuote | null) => void
 }) {
   const appearance = useAppearanceConfig()
   const { resolvedTheme } = useTheme()
+  const containerRef = useRef<HTMLDivElement>(null)
+  const isPointerDownRef = useRef(false)
+  const [interactiveCompartment] = useState(() => new Compartment())
+  const [editorView, setEditorView] = useState<EditorView | null>(null)
+  const [floating, setFloating] = useState<FloatingSelectionState | null>(null)
+  const [isMac] = useState(isMacPlatform)
+
+  const syncSelectionOverlay = useCallback(
+    (view: EditorView | null, hidePill = false) => {
+      if (!view) {
+        setFloating(null)
+        onSelectionChange?.(null)
+        return
+      }
+      const quote = extractSelectionQuote(view)
+      onSelectionChange?.(quote)
+
+      if (!quote || hidePill) {
+        setFloating(null)
+        return
+      }
+
+      const container = containerRef.current
+      if (!container) {
+        setFloating(null)
+        return
+      }
+
+      const { main } = view.state.selection
+      const startCoords = view.coordsAtPos(main.from)
+      const endCoords = view.coordsAtPos(Math.max(main.from, main.to - 1))
+      if (!startCoords || !endCoords) {
+        setFloating(null)
+        return
+      }
+
+      const rect = container.getBoundingClientRect()
+      // Hide floating pill if selection is scrolled completely out of visible area
+      if (endCoords.bottom < rect.top || startCoords.top > rect.bottom) {
+        setFloating(null)
+        return
+      }
+
+      const pillWidth = 250
+      const pillHeight = 36
+      const aboveTop = startCoords.top - rect.top - pillHeight - 8
+      const belowTop = endCoords.bottom - rect.top + 8
+      const rawTop = aboveTop >= 8 ? aboveTop : belowTop
+      const top = Math.min(
+        Math.max(8, rawTop),
+        Math.max(8, rect.height - pillHeight - 8),
+      )
+
+      const rawLeft = startCoords.left - rect.left
+      const left = Math.min(
+        Math.max(10, rawLeft),
+        Math.max(10, rect.width - pillWidth - 10),
+      )
+
+      setFloating({ quote, top, left })
+    },
+    [onSelectionChange],
+  )
+
+  useEffect(() => {
+    return () => {
+      onSelectionChange?.(null)
+    }
+  }, [onSelectionChange])
 
   const isDark =
     appearance.editorTheme === 'auto'
@@ -180,6 +292,7 @@ export function MarkdownSourceEditor({
 
   const extensions = useMemo(() => {
     const list = [
+      interactiveCompartment.of([]),
       markdown(),
       buildEditorTheme({
         isDark,
@@ -195,6 +308,7 @@ export function MarkdownSourceEditor({
     }
     return list
   }, [
+    interactiveCompartment,
     isDark,
     accentColor,
     appearance.editorFontSize,
@@ -203,26 +317,137 @@ export function MarkdownSourceEditor({
     appearance.editorWordWrap,
   ])
 
+  useEffect(() => {
+    if (!editorView) return
+
+    const triggerQuote = (view: EditorView): boolean => {
+      if (!onQuoteToChat) return false
+      const quote = extractSelectionQuote(view)
+      if (!quote) return false
+      onQuoteToChat(quote)
+      setFloating(null)
+      return true
+    }
+
+    const selectionKeymap = Prec.highest(
+      keymap.of([
+        { key: 'Mod-i', run: triggerQuote },
+        { key: 'Mod-l', run: triggerQuote },
+        { key: 'Mod-Shift-l', run: triggerQuote },
+      ]),
+    )
+
+    const selectionListener = EditorView.updateListener.of(
+      (update: ViewUpdate) => {
+        if (
+          update.selectionSet ||
+          update.docChanged ||
+          update.geometryChanged
+        ) {
+          syncSelectionOverlay(update.view, isPointerDownRef.current)
+        }
+      },
+    )
+
+    const scrollHandler = EditorView.domEventHandlers({
+      scroll: (_event, view) => {
+        syncSelectionOverlay(view, isPointerDownRef.current)
+      },
+    })
+
+    editorView.dispatch({
+      effects: interactiveCompartment.reconfigure([
+        selectionKeymap,
+        selectionListener,
+        scrollHandler,
+      ]),
+    })
+  }, [
+    editorView,
+    extensions,
+    interactiveCompartment,
+    onQuoteToChat,
+    syncSelectionOverlay,
+  ])
+
+  useEffect(() => {
+    if (!editorView) return
+    function handleWindowPointerUp() {
+      if (!isPointerDownRef.current) return
+      isPointerDownRef.current = false
+      requestAnimationFrame(() => {
+        syncSelectionOverlay(editorView, false)
+      })
+    }
+    window.addEventListener('pointerup', handleWindowPointerUp)
+    window.addEventListener('pointercancel', handleWindowPointerUp)
+    return () => {
+      window.removeEventListener('pointerup', handleWindowPointerUp)
+      window.removeEventListener('pointercancel', handleWindowPointerUp)
+    }
+  }, [editorView, syncSelectionOverlay])
+
+  const shortcutLabel = isMac ? '⌘I' : 'Ctrl+I'
+
   return (
-    <CodeMirror
-      value={value}
-      onChange={onChange}
-      height="100%"
-      theme="none"
-      placeholder={PLACEHOLDER_TEXT}
-      extensions={extensions}
-      basicSetup={{
-        lineNumbers: appearance.editorLineNumbers,
-        foldGutter: appearance.editorLineNumbers,
-        highlightActiveLine: true,
-        highlightActiveLineGutter: true,
-        history: true,
-        bracketMatching: true,
-        closeBrackets: true,
-        searchKeymap: true,
-        autocompletion: false,
+    <div
+      ref={containerRef}
+      onPointerDown={() => {
+        isPointerDownRef.current = true
+        setFloating(null)
       }}
-      className="pane-scroll pane-scroll-surface h-full flex-1 overflow-hidden [&_.cm-editor]:h-full"
-    />
+      className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+    >
+      <CodeMirror
+        value={value}
+        onChange={onChange}
+        onCreateEditor={setEditorView}
+        height="100%"
+        theme="none"
+        placeholder={PLACEHOLDER_TEXT}
+        extensions={extensions}
+        basicSetup={{
+          lineNumbers: appearance.editorLineNumbers,
+          foldGutter: appearance.editorLineNumbers,
+          highlightActiveLine: true,
+          highlightActiveLineGutter: true,
+          history: true,
+          bracketMatching: true,
+          closeBrackets: true,
+          searchKeymap: true,
+          autocompletion: false,
+        }}
+        className="pane-scroll pane-scroll-surface h-full flex-1 overflow-hidden [&_.cm-editor]:h-full"
+      />
+
+      {floating && onQuoteToChat ? (
+        <div
+          style={{ top: floating.top, left: floating.left }}
+          className="animate-in fade-in zoom-in-95 absolute z-30 flex items-center gap-1.5 rounded-xl border border-[#5A6ACF]/35 bg-white/95 p-1 shadow-[0_8px_24px_rgba(20,21,43,.14)] backdrop-blur-sm duration-150 dark:border-[#6366F1]/40 dark:bg-[#161926]/95"
+        >
+          <span className="rounded-lg bg-[#F6F7FB] px-2 py-1 font-mono text-[11px] font-medium text-[#565A78] dark:bg-[#1E2436] dark:text-[#94A3B8]">
+            {floating.quote.section} · L{floating.quote.startLine}
+            {floating.quote.endLine > floating.quote.startLine
+              ? `-${floating.quote.endLine}`
+              : ''}
+          </span>
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              onQuoteToChat(floating.quote)
+              setFloating(null)
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#5A6ACF] px-2.5 py-1 text-[12px] font-semibold text-white transition-colors hover:bg-[#4f5dbb]"
+          >
+            <MessageSquareQuote className="size-3.5" />
+            <span>引用到对话</span>
+            <kbd className="rounded bg-white/20 px-1 py-0.2 font-mono text-[10px] font-medium text-white">
+              {shortcutLabel}
+            </kbd>
+          </button>
+        </div>
+      ) : null}
+    </div>
   )
 }

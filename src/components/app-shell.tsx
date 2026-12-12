@@ -315,7 +315,7 @@ export default function AppShell() {
             ) : (
               <p className="mt-4 flex items-center gap-1.5 text-center text-[11px] text-[#8C8FA8]">
                 <FileText className="size-3" />
-                内容由 AI 辅助生成，每次修改自动保留上一版修订以便随时恢复
+                内容由 AI 辅助生成，所有修改均经 Diff 对比确认并自动记录多版本修订历史
               </p>
             )}
           </div>

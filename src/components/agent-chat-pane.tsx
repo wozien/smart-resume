@@ -7,12 +7,16 @@ import {
   CheckCircle2,
   Eye,
   FileCheck2,
+  GitCompareArrows,
   KeyRound,
   Loader2,
+  MessageSquareQuote,
   PanelRightClose,
   PanelRightOpen,
   Sparkles,
+  Tag,
   Wand2,
+  X,
 } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
@@ -24,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import type { SelectedResumeQuote } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const CREATE_SUGGESTIONS = [
@@ -38,6 +43,97 @@ const POLISH_SUGGESTIONS = [
   '精简冗长表述，提炼更有说服力的个人总结',
 ] as const
 
+const QUOTE_QUICK_ACTIONS = [
+  {
+    label: 'STAR 法则强化',
+    instruction: '请用 STAR 法则重写以上引用片段，突出行动与结果，不编造未提供的数据。',
+  },
+  {
+    label: '精简提炼亮点',
+    instruction: '请精简以上引用片段的冗余表述，使其更紧凑有力、重点突出。',
+  },
+  {
+    label: '补充量化指标',
+    instruction: '请优化以上引用片段并标出可量化的关键指标占位符（如 [X]%），同时告诉我需要补充哪些真实数据。',
+  },
+] as const
+
+function formatQuoteLineLabel(quote: SelectedResumeQuote): string {
+  return quote.startLine === quote.endLine
+    ? `L${quote.startLine}`
+    : `L${quote.startLine}-${quote.endLine}`
+}
+
+function composeMessageWithQuotes(
+  quotes: SelectedResumeQuote[],
+  instruction: string,
+): string {
+  if (quotes.length === 0) return instruction
+  const blocks = quotes.map((quote) => {
+    const lineRange =
+      quote.startLine === quote.endLine
+        ? `第 ${quote.startLine} 行`
+        : `第 ${quote.startLine}-${quote.endLine} 行`
+    return `> 引用正文（${quote.section} · ${lineRange}）：\n\`\`\`markdown\n${quote.text}\n\`\`\``
+  })
+  return `${blocks.join('\n\n')}\n\n${instruction}`
+}
+
+type ParsedUserQuote = {
+  header: string
+  snippet: string
+}
+
+function parseUserMessageQuotes(raw: string): {
+  quotes: ParsedUserQuote[]
+  body: string
+} {
+  const pattern =
+    /^> 引用正文（([^）]+)）：\n```markdown\n([\s\S]*?)\n```\n*/
+  const quotes: ParsedUserQuote[] = []
+  let rest = raw
+  while (true) {
+    const match = rest.match(pattern)
+    if (!match) break
+    quotes.push({ header: match[1], snippet: match[2] })
+    rest = rest.slice(match[0].length)
+  }
+  return { quotes, body: rest.trim() }
+}
+
+function UserMessageBubble({ text }: { text: string }) {
+  const { quotes, body } = parseUserMessageQuotes(text)
+  if (quotes.length === 0) {
+    return (
+      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-white shadow-xs">
+        {text}
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-[85%] space-y-2 rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-xs">
+      <div className="space-y-1.5">
+        {quotes.map((quote, index) => (
+          <div
+            key={`${quote.header}-${index}`}
+            className="rounded-xl border border-white/20 bg-white/12 px-2.5 py-1.5 text-[12px]"
+          >
+            <div className="mb-0.5 flex items-center gap-1 font-medium text-white/85">
+              <MessageSquareQuote className="size-3 shrink-0" />
+              <span>{quote.header}</span>
+            </div>
+            <p className="line-clamp-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
+              {quote.snippet}
+            </p>
+          </div>
+        ))}
+      </div>
+      {body ? <div className="whitespace-pre-wrap">{body}</div> : null}
+    </div>
+  )
+}
+
 const markdownComponents = {
   table: ({ children, ...props }: ComponentPropsWithoutRef<'table'>) => (
     <div className="agent-chat-table-wrap">
@@ -46,34 +142,66 @@ const markdownComponents = {
   ),
 }
 
-type WriteBodyToolPart = {
-  type: string
+type ResumeToolType =
+  | 'tool-writeResumeBody'
+  | 'tool-updateSection'
+  | 'tool-replaceResumeSnippet'
+  | 'tool-updateResumeTitle'
+
+const RESUME_TOOL_TYPES = new Set<string>([
+  'tool-writeResumeBody',
+  'tool-updateSection',
+  'tool-replaceResumeSnippet',
+  'tool-updateResumeTitle',
+])
+
+type ResumeToolPart = {
+  type: ResumeToolType
   toolCallId: string
   state: string
-  input?: { markdown?: string }
+  input?: {
+    markdown?: string
+    section?: string
+    content?: string
+    oldText?: string
+    newText?: string
+    summary?: string
+    title?: string
+  }
+  output?: {
+    ok?: boolean
+    error?: string
+    unchanged?: boolean
+    summary?: string
+    hunkCount?: number
+    title?: string
+  }
   errorText?: string
 }
 
-function extractWriteBodyToolParts(message: UIMessage): WriteBodyToolPart[] {
-  const result: WriteBodyToolPart[] = []
+function extractResumeToolParts(message: UIMessage): ResumeToolPart[] {
+  const result: ResumeToolPart[] = []
   for (const part of message.parts) {
     const candidate = part as {
       type?: unknown
       toolCallId?: unknown
       state?: unknown
-      input?: { markdown?: string }
+      input?: ResumeToolPart['input']
+      output?: ResumeToolPart['output']
       errorText?: string
     }
     if (
-      candidate.type === 'tool-writeResumeBody' &&
+      typeof candidate.type === 'string' &&
+      RESUME_TOOL_TYPES.has(candidate.type) &&
       typeof candidate.toolCallId === 'string' &&
       typeof candidate.state === 'string'
     ) {
       result.push({
-        type: candidate.type,
+        type: candidate.type as ResumeToolType,
         toolCallId: candidate.toolCallId,
         state: candidate.state,
         input: candidate.input,
+        output: candidate.output,
         errorText: candidate.errorText,
       })
     }
@@ -100,23 +228,67 @@ function ThinkingIndicator({ label = '正在思考与分析…' }: { label?: str
   )
 }
 
-function WriteResumeToolCard({
+function runningLabelForTool(part: ResumeToolPart): string {
+  if (part.type === 'tool-replaceResumeSnippet') {
+    return '正在生成局部微调提案…'
+  }
+  if (part.type === 'tool-updateSection') {
+    return part.input?.section
+      ? `正在重写「${part.input.section}」章节提案…`
+      : '正在生成章节更新提案…'
+  }
+  if (part.type === 'tool-updateResumeTitle') {
+    return '正在更新简历标题…'
+  }
+  return '正在撰写完整简历提案…'
+}
+
+function doneLabelForTool(part: ResumeToolPart): string {
+  const summary = part.output?.summary ?? part.input?.summary
+  if (part.type === 'tool-updateResumeTitle') {
+    const title = part.output?.title ?? part.input?.title
+    return title ? `已更新简历标题为「${title}」` : '已更新简历标题'
+  }
+  if (part.output?.unchanged) {
+    return '修改后与当前正文一致，未产生差异'
+  }
+  if (part.type === 'tool-replaceResumeSnippet') {
+    return summary ? `已生成局部微调提案：${summary}` : '已生成局部微调提案'
+  }
+  if (part.type === 'tool-updateSection') {
+    const sec = part.input?.section ? `「${part.input.section}」` : '章节'
+    return summary ? `已生成${sec}更新提案：${summary}` : `已生成${sec}更新提案`
+  }
+  return summary ? `已生成简历提案：${summary}` : '已生成完整简历变更提案'
+}
+
+function ResumeToolCard({
   part,
+  hasPendingProposal,
+  onInspectDiff,
   onInspectPreview,
 }: {
-  part: WriteBodyToolPart
+  part: ResumeToolPart
+  hasPendingProposal: boolean
+  onInspectDiff: () => void
   onInspectPreview: () => void
 }) {
   const isRunning =
     part.state === 'input-streaming' || part.state === 'input-available'
-  const isError = part.state === 'output-error'
-  const charCount = part.input?.markdown?.length ?? 0
+  const isToolFailure =
+    part.state === 'output-error' || part.output?.ok === false
+  const charCount =
+    part.input?.markdown?.length ??
+    part.input?.content?.length ??
+    part.input?.newText?.length ??
+    0
 
-  if (isError) {
+  if (isToolFailure) {
+    const reason = part.errorText ?? part.output?.error ?? '请重试'
     return (
       <div className="flex items-center gap-2.5 rounded-xl border border-[#F04438]/30 bg-[#FEF3F2] px-3.5 py-2.5 text-[13px] text-[#B42318]">
         <AlertCircle className="size-4 shrink-0" />
-        <span>更新简历正文失败：{part.errorText ?? '请重试'}</span>
+        <span>修改未命中：{reason}</span>
       </div>
     )
   }
@@ -128,7 +300,7 @@ function WriteResumeToolCard({
           <div className="flex items-center gap-2">
             <Loader2 className="size-4 shrink-0 animate-spin text-[#5A6ACF]" />
             <span className="font-semibold text-[#5A6ACF]">
-              正在为你撰写并同步简历正文…
+              {runningLabelForTool(part)}
             </span>
           </div>
           {charCount > 0 ? (
@@ -141,20 +313,46 @@ function WriteResumeToolCard({
     )
   }
 
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#12B76A]/30 bg-[#E7FAF0]/70 px-3.5 py-2.5 text-[13px]">
-      <div className="flex items-center gap-2 text-[#027A48]">
-        <CheckCircle2 className="size-4 shrink-0 text-[#12B76A]" />
-        <span className="font-semibold">已将最新正文写入右侧简历</span>
+  if (part.type === 'tool-updateResumeTitle') {
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-[#E7E9F3] bg-white px-3.5 py-2 text-[12.5px] text-[#565A78]">
+        <Tag className="size-3.5 shrink-0 text-[#5A6ACF]" />
+        <span className="font-medium text-[#14152B]">
+          {doneLabelForTool(part)}
+        </span>
       </div>
-      <button
-        type="button"
-        onClick={onInspectPreview}
-        className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#5A6ACF] shadow-2xs ring-1 ring-[#E7E9F3] transition-colors hover:bg-[#EEF0FF]"
-      >
-        <Eye className="size-3.5" />
-        查看预览
-      </button>
+    )
+  }
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#5A6ACF]/30 bg-[#EEF0FF]/65 px-3.5 py-2.5 text-[13px] dark:border-[#6366F1]/35 dark:bg-[#1E2436]">
+      <div className="flex min-w-0 flex-1 items-center gap-2 text-[#14152B] dark:text-[#F1F5F9]">
+        {hasPendingProposal ? (
+          <GitCompareArrows className="size-4 shrink-0 text-[#5A6ACF]" />
+        ) : (
+          <CheckCircle2 className="size-4 shrink-0 text-[#12B76A]" />
+        )}
+        <span className="truncate font-semibold">{doneLabelForTool(part)}</span>
+      </div>
+      {!part.output?.unchanged ? (
+        <button
+          type="button"
+          onClick={hasPendingProposal ? onInspectDiff : onInspectPreview}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#5A6ACF] shadow-2xs ring-1 ring-[#E7E9F3] transition-colors hover:bg-[#EEF0FF]"
+        >
+          {hasPendingProposal ? (
+            <>
+              <GitCompareArrows className="size-3.5" />
+              查看 Diff 确认
+            </>
+          ) : (
+            <>
+              <Eye className="size-3.5" />
+              查看预览
+            </>
+          )}
+        </button>
+      ) : null}
     </div>
   )
 }
@@ -173,7 +371,13 @@ export function AgentChatPane({
   onToggleRightPane,
   mobileTab,
   onMobileTabChange,
+  hasPendingProposal,
+  onInspectDiff,
   onInspectPreview,
+  quotedSelections,
+  onRemoveQuote,
+  onClearQuotes,
+  focusSignal,
 }: {
   title: string
   onTitleChange: (value: string) => void
@@ -188,7 +392,13 @@ export function AgentChatPane({
   onToggleRightPane: () => void
   mobileTab: 'chat' | 'artifact'
   onMobileTabChange: (tab: 'chat' | 'artifact') => void
+  hasPendingProposal: boolean
+  onInspectDiff: () => void
   onInspectPreview: () => void
+  quotedSelections: SelectedResumeQuote[]
+  onRemoveQuote: (id: string) => void
+  onClearQuotes: () => void
+  focusSignal: number
 }) {
   const [draft, setDraft] = useState('')
   const bottomRef = useRef<HTMLDivElement>(null)
@@ -203,11 +413,23 @@ export function AgentChatPane({
     bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
   }, [messages, status])
 
+  useEffect(() => {
+    if (focusSignal === 0) return
+    const frame = requestAnimationFrame(() => {
+      textareaRef.current?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [focusSignal])
+
   function handleSend(text: string) {
     const trimmed = text.trim()
     if (!trimmed || busy || !configured) return
+    const composed = composeMessageWithQuotes(quotedSelections, trimmed)
     setDraft('')
-    onSendMessage(trimmed)
+    if (quotedSelections.length > 0) {
+      onClearQuotes()
+    }
+    onSendMessage(composed)
   }
 
   const suggestions = emptyBody ? CREATE_SUGGESTIONS : POLISH_SUGGESTIONS
@@ -377,15 +599,13 @@ export function AgentChatPane({
                 const text = extractMessageText(message)
                 return (
                   <div key={message.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-white shadow-xs">
-                      {text}
-                    </div>
+                    <UserMessageBubble text={text} />
                   </div>
                 )
               }
 
               const text = extractMessageText(message)
-              const toolParts = extractWriteBodyToolParts(message)
+              const toolParts = extractResumeToolParts(message)
               const showEmptyThinking =
                 !text.trim() && toolParts.length === 0 && isLast && busy
 
@@ -394,9 +614,11 @@ export function AgentChatPane({
                   <BrandMark size="xs" className="mt-0.5 shadow-2xs" />
                   <div className="min-w-0 flex-1 space-y-2.5">
                     {toolParts.map((part) => (
-                      <WriteResumeToolCard
+                      <ResumeToolCard
                         key={part.toolCallId}
                         part={part}
+                        hasPendingProposal={hasPendingProposal}
+                        onInspectDiff={onInspectDiff}
                         onInspectPreview={onInspectPreview}
                       />
                     ))}
@@ -447,7 +669,83 @@ export function AgentChatPane({
             handleSend(draft)
           }}
         >
-          <div className="rounded-2xl border border-[#E7E9F3] bg-white p-3 shadow-[0_4px_20px_rgba(20,21,43,.05)] transition-all focus-within:border-[#5A6ACF]/50 focus-within:shadow-[0_8px_28px_rgba(90,106,207,.12)]">
+          <div
+            className={cn(
+              'rounded-2xl border bg-white p-3 shadow-[0_4px_20px_rgba(20,21,43,.05)] transition-all focus-within:border-[#5A6ACF]/50 focus-within:shadow-[0_8px_28px_rgba(90,106,207,.12)]',
+              quotedSelections.length > 0
+                ? 'border-[#5A6ACF]/45'
+                : 'border-[#E7E9F3]',
+            )}
+          >
+            {quotedSelections.length > 0 ? (
+              <div className="mb-2 space-y-2 border-b border-[#F1F2F8] pb-2.5 dark:border-[#1E2436]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5A6ACF]">
+                    <MessageSquareQuote className="size-3.5" />
+                    已引用右侧正文（{quotedSelections.length} 处）
+                  </span>
+                  {quotedSelections.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={onClearQuotes}
+                      className="text-[11px] font-medium text-[#8C8FA8] transition-colors hover:text-[#B42318]"
+                    >
+                      清空全部
+                    </button>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  {quotedSelections.map((quote) => (
+                    <div
+                      key={quote.id}
+                      title={quote.text}
+                      className="group flex items-start justify-between gap-2 rounded-xl border border-[#5A6ACF]/20 bg-[#EEF0FF]/55 px-2.5 py-1.5 text-[12px] dark:border-[#6366F1]/30 dark:bg-[#1E2436]/80"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#5A6ACF] dark:bg-[#161926] dark:text-[#A5B4FC]">
+                            {quote.section}
+                          </span>
+                          <span className="font-mono text-[10.5px] text-[#565A78] dark:text-[#94A3B8]">
+                            {formatQuoteLineLabel(quote)} · {quote.text.length} 字
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 font-mono text-[11.5px] leading-snug text-[#14152B] dark:text-[#E2E8F0]">
+                          {quote.text}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveQuote(quote.id)}
+                        aria-label={`移除 ${quote.section} ${formatQuoteLineLabel(quote)} 引用`}
+                        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#B42318] dark:hover:bg-[#161926]"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                {configured && !draft.trim() ? (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[11px] text-[#8C8FA8]">快捷指令：</span>
+                    {QUOTE_QUICK_ACTIONS.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSend(action.instruction)}
+                        className="rounded-full border border-[#E7E9F3] bg-[#FAFBFF] px-2.5 py-0.5 text-[11px] font-medium text-[#565A78] transition-colors hover:border-[#5A6ACF]/40 hover:bg-[#EEF0FF] hover:text-[#5A6ACF] disabled:opacity-50 dark:border-[#23283B] dark:bg-[#121521]"
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             <textarea
               ref={textareaRef}
               rows={2}
@@ -467,9 +765,11 @@ export function AgentChatPane({
               placeholder={
                 !configured
                   ? '请先在设置中配置模型密钥…'
-                  : emptyBody
-                    ? '回答 Agent 的提问，或直接粘贴你的经历描述（Enter 发送，Shift + Enter 换行）…'
-                    : '告诉 Agent 你想润色哪一段、补充什么指标或针对哪个岗位优化…'
+                  : quotedSelections.length > 0
+                    ? '说明你想怎么改上方引用片段（例如：精简为两行、突出性能指标）…'
+                    : emptyBody
+                      ? '回答 Agent 的提问，或直接粘贴你的经历描述（Enter 发送，Shift + Enter 换行）…'
+                      : '告诉 Agent 你想润色哪一段、补充什么指标或针对哪个岗位优化…'
               }
               className="max-h-36 min-h-[52px] w-full resize-none bg-transparent px-1 py-0.5 text-[14px] leading-relaxed text-[#14152B] placeholder:text-[#8C8FA8] focus:outline-none disabled:opacity-60"
             />
@@ -482,7 +782,7 @@ export function AgentChatPane({
                 </span>
                 <span className="hidden sm:inline">
                   <FileCheck2 className="mr-1 inline size-3 text-[#8C8FA8]" />
-                  AI 提交整篇正文时自动同步至右侧预览
+                  AI 修改会生成待审 Diff 提案，确认后写入正文
                 </span>
               </div>
 

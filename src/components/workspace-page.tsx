@@ -24,12 +24,18 @@ import {
   type ArtifactMode,
   type SaveStatus,
 } from '@/components/resume-artifact-pane'
+import { ResumeRevisionSheet } from '@/components/resume-revision-sheet'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { TemplateId } from '@/lib/constants'
 import { takePendingPrompt } from '@/lib/pending-prompt'
-import type { ModelConfigPublic, ResumeDetail } from '@/lib/types'
+import type {
+  ModelConfigPublic,
+  ResumeDetail,
+  ResumeProposal,
+  SelectedResumeQuote,
+} from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const RIGHT_PANE_WIDTH_KEY = 'workspace-right-pane-width'
@@ -70,13 +76,20 @@ function toUiMessages(detail: ResumeDetail): UIMessage[] {
   }))
 }
 
-function hasRunningWriteBodyTool(messages: UIMessage[]): boolean {
+const BODY_PROPOSAL_TOOLS = new Set<string>([
+  'tool-writeResumeBody',
+  'tool-updateSection',
+  'tool-replaceResumeSnippet',
+])
+
+function hasRunningResumeTool(messages: UIMessage[]): boolean {
   const last = messages.at(-1)
   if (!last || last.role !== 'assistant') return false
   return last.parts.some((part) => {
     const candidate = part as { type?: string; state?: string }
     return (
-      candidate.type === 'tool-writeResumeBody' &&
+      typeof candidate.type === 'string' &&
+      BODY_PROPOSAL_TOOLS.has(candidate.type) &&
       (candidate.state === 'input-streaming' ||
         candidate.state === 'input-available')
     )
@@ -216,10 +229,23 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
   const searchParams = useSearchParams()
   const queryClient = useQueryClient()
   const initialMode: ArtifactMode =
-    searchParams.get('mode') === 'source' ? 'source' : 'preview'
+    searchParams.get('mode') === 'source'
+      ? 'source'
+      : detail.pendingProposal
+        ? 'diff'
+        : 'preview'
 
   const [title, setTitle] = useState(detail.title)
   const [body, setBody] = useState(detail.body)
+  const [pendingProposal, setPendingProposal] = useState<ResumeProposal | null>(
+    detail.pendingProposal,
+  )
+  const [revisionCount, setRevisionCount] = useState(detail.revisionCount)
+  const [revisionsOpen, setRevisionsOpen] = useState(false)
+  const [quotedSelections, setQuotedSelections] = useState<
+    SelectedResumeQuote[]
+  >([])
+  const [chatFocusSignal, setChatFocusSignal] = useState(0)
   const [templateId, setTemplateId] = useState<TemplateId>(detail.lastTemplateId)
   const [artifactMode, setArtifactMode] = useState<ArtifactMode>(initialMode)
   const [rightPaneOpen, setRightPaneOpen] = useState(true)
@@ -234,6 +260,10 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     null,
   )
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const unsavedBodyRef = useRef<string | null>(null)
+  const lastProposalIdRef = useRef<string | null>(
+    detail.pendingProposal?.id ?? null,
+  )
 
   const modelConfig = useQuery({
     queryKey: ['model-config'],
@@ -248,16 +278,42 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     }
   }, [])
 
+  const flushPendingBodySave = useCallback(async () => {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    const pending = unsavedBodyRef.current
+    if (pending === null) return
+    unsavedBodyRef.current = null
+    try {
+      await api(`/api/resumes/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ body: pending }),
+      })
+      setSaveStatus('saved')
+      void queryClient.invalidateQueries({ queryKey: ['resumes'] })
+    } catch (err) {
+      setSaveStatus('idle')
+      toast.error(err instanceof Error ? err.message : '保存正文失败')
+    }
+  }, [id, queryClient])
+
   function handleBodyChange(nextBody: string) {
     setBody(nextBody)
+    unsavedBodyRef.current = nextBody
     setSaveStatus('saving')
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
     }
     saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null
+      const toSave = unsavedBodyRef.current
+      if (toSave === null) return
+      unsavedBodyRef.current = null
       void api(`/api/resumes/${id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ body: nextBody }),
+        body: JSON.stringify({ body: toSave }),
       })
         .then(() => {
           setSaveStatus('saved')
@@ -286,9 +342,22 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
           queryFn: () => api<ResumeDetail>(`/api/resumes/${id}`),
         })
         .then((fresh) => {
-          setBody(fresh.body)
+          if (unsavedBodyRef.current === null) {
+            setBody(fresh.body)
+          }
           setTitle(fresh.title)
           setTemplateId(fresh.lastTemplateId)
+          setRevisionCount(fresh.revisionCount)
+          setPendingProposal(fresh.pendingProposal)
+
+          const nextProposalId = fresh.pendingProposal?.id ?? null
+          if (nextProposalId && nextProposalId !== lastProposalIdRef.current) {
+            lastProposalIdRef.current = nextProposalId
+            setRightPaneOpen(true)
+            setArtifactMode('diff')
+          } else {
+            lastProposalIdRef.current = nextProposalId
+          }
         })
         .catch(() => {
           void queryClient.invalidateQueries({ queryKey: ['resume', id] })
@@ -307,21 +376,55 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     }
   }, [id, sendMessage])
 
-  const restore = useMutation({
-    mutationFn: () =>
-      api<{ body: string; previousBody: string }>(
-        `/api/resumes/${id}/restore`,
-        { method: 'POST' },
-      ),
-    onSuccess: (data) => {
+  async function handleSendChatMessage(text: string) {
+    await flushPendingBodySave()
+    void chat.sendMessage({ text })
+  }
+
+  const resolveProposal = useMutation({
+    mutationFn: (
+      payload:
+        | {
+            action: 'accept'
+            resolvedBody: string
+            acceptedCount: number
+            totalCount: number
+          }
+        | { action: 'reject' },
+    ) =>
+      api<{
+        ok?: boolean
+        body?: string
+        previousBody?: string | null
+        revisionCount?: number
+      }>(`/api/resumes/${id}/proposal`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: (data, variables) => {
       if (saveTimerRef.current) {
         clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
       }
-      setBody(data.body)
-      setSaveStatus('saved')
+      unsavedBodyRef.current = null
+      setPendingProposal(null)
+      lastProposalIdRef.current = null
+      setArtifactMode('preview')
+
+      if (variables.action === 'accept' && typeof data.body === 'string') {
+        setBody(data.body)
+        if (typeof data.revisionCount === 'number') {
+          setRevisionCount(data.revisionCount)
+        }
+        setSaveStatus('saved')
+        toast.success('已采纳变更并记录到修订历史')
+      } else {
+        toast.info('已放弃本次变更提案')
+      }
+
       void queryClient.invalidateQueries({ queryKey: ['resume', id] })
+      void queryClient.invalidateQueries({ queryKey: ['resume-revisions', id] })
       void queryClient.invalidateQueries({ queryKey: ['resumes'] })
-      toast.success('已恢复到上一版正文')
     },
     onError: (err) => toast.error(err.message),
   })
@@ -386,13 +489,39 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
 
   const configured = modelConfig.data?.configured === true
   const emptyBody = body.trim().length === 0
-  const aiSyncing = hasRunningWriteBodyTool(chat.messages)
+  const aiSyncing = hasRunningResumeTool(chat.messages)
 
   function handleInspectPreview() {
     setRightPaneOpen(true)
     setArtifactMode('preview')
     setMobileTab('artifact')
   }
+
+  function handleInspectDiff() {
+    setRightPaneOpen(true)
+    setArtifactMode(pendingProposal ? 'diff' : 'preview')
+    setMobileTab('artifact')
+  }
+
+  const handleQuoteSelection = useCallback((quote: SelectedResumeQuote) => {
+    setQuotedSelections((prev) => {
+      const exists = prev.some(
+        (item) =>
+          item.startLine === quote.startLine &&
+          item.endLine === quote.endLine &&
+          item.text === quote.text,
+      )
+      if (exists) return prev
+      return [...prev.slice(-4), quote]
+    })
+    setMobileTab('chat')
+    setChatFocusSignal((count) => count + 1)
+    const lineLabel =
+      quote.startLine === quote.endLine
+        ? `L${quote.startLine}`
+        : `L${quote.startLine}-${quote.endLine}`
+    toast.success(`已引用「${quote.section}」${lineLabel} 到 AI 对话框`)
+  }, [])
 
   const applyRightPaneWidth = useCallback((next: number) => {
     const containerWidth = splitRef.current?.getBoundingClientRect().width ?? 0
@@ -465,12 +594,22 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             configLoading={modelConfig.isLoading}
             messages={chat.messages}
             status={chat.status}
-            onSendMessage={(text) => void chat.sendMessage({ text })}
+            onSendMessage={(text) => void handleSendChatMessage(text)}
             rightPaneOpen={rightPaneOpen}
             onToggleRightPane={() => setRightPaneOpen((open) => !open)}
             mobileTab={mobileTab}
             onMobileTabChange={setMobileTab}
+            hasPendingProposal={pendingProposal !== null}
+            onInspectDiff={handleInspectDiff}
             onInspectPreview={handleInspectPreview}
+            quotedSelections={quotedSelections}
+            onRemoveQuote={(quoteId) =>
+              setQuotedSelections((prev) =>
+                prev.filter((item) => item.id !== quoteId),
+              )
+            }
+            onClearQuotes={() => setQuotedSelections([])}
+            focusSignal={chatFocusSignal}
           />
         </div>
 
@@ -554,16 +693,54 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onBodyChange={handleBodyChange}
             templateId={templateId}
             onTemplateChange={(next) => void changeTemplate(next)}
-            hasRevision={detail.previousBody != null}
-            restoring={restore.isPending}
-            onRestore={() => restore.mutate()}
+            pendingProposal={pendingProposal}
+            resolvingProposal={resolveProposal.isPending}
+            onAcceptProposal={({ resolvedBody, acceptedCount, totalCount }) =>
+              resolveProposal.mutate({
+                action: 'accept',
+                resolvedBody,
+                acceptedCount,
+                totalCount,
+              })
+            }
+            onRejectProposal={() =>
+              resolveProposal.mutate({ action: 'reject' })
+            }
+            revisionCount={revisionCount}
+            onOpenRevisions={() => {
+              void flushPendingBodySave()
+              setRevisionsOpen(true)
+            }}
             exportingFormat={exportingFormat}
             onExport={(format) => void exportFile(format)}
             saveStatus={saveStatus}
             aiSyncing={aiSyncing}
+            onQuoteSelection={handleQuoteSelection}
           />
         </div>
       </div>
+
+      <ResumeRevisionSheet
+        resumeId={id}
+        open={revisionsOpen}
+        onOpenChange={setRevisionsOpen}
+        currentBody={body}
+        templateId={templateId}
+        onRestored={(data) => {
+          if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current)
+            saveTimerRef.current = null
+          }
+          unsavedBodyRef.current = null
+          setBody(data.body)
+          setPendingProposal(null)
+          lastProposalIdRef.current = null
+          setRevisionCount(data.revisionCount)
+          setArtifactMode('preview')
+          setSaveStatus('saved')
+        }}
+        onRevisionCountChange={setRevisionCount}
+      />
     </AppFrame>
   )
 }

@@ -1,4 +1,5 @@
-import { boolean, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { boolean, index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import type { ResumeProposal, ResumeRevisionSource } from '@/lib/types'
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -138,6 +139,7 @@ export const resumes = pgTable('resumes', {
   title: text('title').notNull(),
   body: text('body').notNull().default(''),
   previousBody: text('previous_body'),
+  pendingProposal: jsonb('pending_proposal').$type<ResumeProposal | null>(),
   lastTemplateId: text('last_template_id').notNull().default('single'),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
     .notNull()
@@ -146,6 +148,25 @@ export const resumes = pgTable('resumes', {
     .notNull()
     .defaultNow(),
 })
+
+export const resumeRevisions = pgTable(
+  'resume_revisions',
+  {
+    id: text('id').primaryKey(),
+    resumeId: text('resume_id')
+      .notNull()
+      .references(() => resumes.id, { onDelete: 'cascade' }),
+    body: text('body').notNull(),
+    summary: text('summary').notNull(),
+    source: text('source').$type<ResumeRevisionSource>().notNull().default('ai'),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('resume_revisions_resume_created_idx').on(table.resumeId, table.createdAt),
+  ],
+)
 
 export const resumeMessages = pgTable('resume_messages', {
   id: text('id').primaryKey(),

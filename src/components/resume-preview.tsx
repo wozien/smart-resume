@@ -168,7 +168,7 @@ export function ResumePreview({
         {aiSyncing ? (
           <span className="inline-flex animate-pulse items-center gap-1 text-[11px] font-semibold text-[#5A6ACF]">
             <Sparkles className="size-3" />
-            正在接收 AI 新正文…
+            正在生成 AI 变更提案…
           </span>
         ) : null}
       </div>

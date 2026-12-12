@@ -4,6 +4,7 @@ import { getDb } from '@/db'
 import { resumeMessages, resumes } from '@/db/schema'
 import { DEFAULT_TEMPLATE_ID, TEMPLATE_IDS, type TemplateId } from '@/lib/constants'
 import { requireUser } from '@/lib/require-user'
+import { ensureLegacyRevisionsSeeded } from '@/lib/resume-revisions'
 import type { ResumeDetail } from '@/lib/types'
 
 type Ctx = { params: Promise<{ id: string }> }
@@ -30,17 +31,22 @@ export async function GET(_request: Request, ctx: Ctx) {
   if (!row) return NextResponse.json({ error: '简历不存在' }, { status: 404 })
 
   const db = getDb()
-  const messages = await db
-    .select()
-    .from(resumeMessages)
-    .where(eq(resumeMessages.resumeId, id))
-    .orderBy(asc(resumeMessages.createdAt))
+  const [messages, revisionCount] = await Promise.all([
+    db
+      .select()
+      .from(resumeMessages)
+      .where(eq(resumeMessages.resumeId, id))
+      .orderBy(asc(resumeMessages.createdAt)),
+    ensureLegacyRevisionsSeeded(row),
+  ])
 
   const detail: ResumeDetail = {
     id: row.id,
     title: row.title,
     body: row.body,
     previousBody: row.previousBody,
+    pendingProposal: row.pendingProposal ?? null,
+    revisionCount,
     lastTemplateId: asTemplateId(row.lastTemplateId),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

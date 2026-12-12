@@ -8,11 +8,18 @@ import {
   Eye,
   FileCode2,
   FileText,
+  GitCompareArrows,
+  History,
   Loader2,
-  RotateCcw,
+  MessageSquareQuote,
   Sparkles,
 } from "lucide-react";
-import { MarkdownSourceEditor } from "@/components/markdown-source-editor";
+import { useState } from "react";
+import {
+  MarkdownSourceEditor,
+  isMacPlatform,
+} from "@/components/markdown-source-editor";
+import { ResumeProposalReview } from "@/components/resume-diff-view";
 import { ResumePreview } from "@/components/resume-preview";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,9 +29,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NAMED_SECTIONS, type TemplateId } from "@/lib/constants";
+import type { ResumeProposal, SelectedResumeQuote } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-export type ArtifactMode = "preview" | "source";
+export type ArtifactMode = "preview" | "source" | "diff";
 export type SaveStatus = "idle" | "saving" | "saved";
 
 export function ResumeArtifactPane({
@@ -34,13 +42,17 @@ export function ResumeArtifactPane({
   onBodyChange,
   templateId,
   onTemplateChange,
-  hasRevision,
-  restoring,
-  onRestore,
+  pendingProposal,
+  resolvingProposal,
+  onAcceptProposal,
+  onRejectProposal,
+  revisionCount,
+  onOpenRevisions,
   exportingFormat,
   onExport,
   saveStatus,
   aiSyncing = false,
+  onQuoteSelection,
 }: {
   mode: ArtifactMode;
   onModeChange: (mode: ArtifactMode) => void;
@@ -48,14 +60,30 @@ export function ResumeArtifactPane({
   onBodyChange: (body: string) => void;
   templateId: TemplateId;
   onTemplateChange: (templateId: TemplateId) => void;
-  hasRevision: boolean;
-  restoring: boolean;
-  onRestore: () => void;
+  pendingProposal: ResumeProposal | null;
+  resolvingProposal: boolean;
+  onAcceptProposal: (params: {
+    resolvedBody: string;
+    acceptedCount: number;
+    totalCount: number;
+  }) => void;
+  onRejectProposal: () => void;
+  revisionCount: number;
+  onOpenRevisions: () => void;
   exportingFormat: "pdf" | "docx" | null;
   onExport: (format: "pdf" | "docx") => void;
   saveStatus: SaveStatus;
   aiSyncing?: boolean;
+  onQuoteSelection: (quote: SelectedResumeQuote) => void;
 }) {
+  const [editorSelection, setEditorSelection] =
+    useState<SelectedResumeQuote | null>(null);
+  const [isMac] = useState(isMacPlatform);
+  const shortcutHint = isMac ? "⌘I / ⌘L" : "Ctrl+I / Ctrl+L";
+  const effectiveMode: ArtifactMode =
+    mode === "diff" && !pendingProposal ? "preview" : mode;
+  const emptyBody = body.trim().length === 0;
+
   function insertSectionHeading(sectionName: string) {
     const heading = `## ${sectionName}\n`;
     if (body.includes(`## ${sectionName}`)) return;
@@ -66,7 +94,7 @@ export function ResumeArtifactPane({
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-[#F6F7FB]">
-      {/* 右栏合一顶栏：左侧 [预览 | 源码] 开关切换 + 右侧模板/修订/导出 */}
+      {/* 右栏合一顶栏：左侧 [变更对比 | 预览 | Markdown] 切换 + 右侧模板/修订历史/导出 */}
       <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-[#E7E9F3] bg-white px-3.5 sm:px-5">
         <div className="flex min-w-0 items-center gap-2.5">
           <div
@@ -74,14 +102,33 @@ export function ResumeArtifactPane({
             aria-label="简历显示模式切换"
             className="flex rounded-xl border border-[#E7E9F3] bg-[#F6F7FB] p-0.5"
           >
+            {pendingProposal ? (
+              <button
+                type="button"
+                role="radio"
+                aria-checked={effectiveMode === "diff"}
+                onClick={() => onModeChange("diff")}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#5A6ACF]/40",
+                  effectiveMode === "diff"
+                    ? "bg-white text-[#5A6ACF] shadow-2xs"
+                    : "text-[#5A6ACF]/85 hover:text-[#5A6ACF]",
+                )}
+              >
+                <GitCompareArrows className="size-3.5" />
+                <span>变更对比</span>
+                <span className="size-1.5 rounded-full bg-[#5A6ACF]" />
+              </button>
+            ) : null}
+
             <button
               type="button"
               role="radio"
-              aria-checked={mode === "preview"}
+              aria-checked={effectiveMode === "preview"}
               onClick={() => onModeChange("preview")}
               className={cn(
                 "inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#5A6ACF]/40",
-                mode === "preview"
+                effectiveMode === "preview"
                   ? "bg-white text-[#5A6ACF] shadow-2xs"
                   : "text-[#565A78] hover:text-[#14152B]",
               )}
@@ -92,11 +139,11 @@ export function ResumeArtifactPane({
             <button
               type="button"
               role="radio"
-              aria-checked={mode === "source"}
+              aria-checked={effectiveMode === "source"}
               onClick={() => onModeChange("source")}
               className={cn(
                 "inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-[12px] font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[#5A6ACF]/40",
-                mode === "source"
+                effectiveMode === "source"
                   ? "bg-white text-[#5A6ACF] shadow-2xs"
                   : "text-[#565A78] hover:text-[#14152B]",
               )}
@@ -109,7 +156,7 @@ export function ResumeArtifactPane({
           {aiSyncing ? (
             <span className="hidden items-center gap-1.5 rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#5A6ACF] sm:inline-flex">
               <Loader2 className="size-3 animate-spin" />
-              AI 同步中…
+              AI 提案中…
             </span>
           ) : saveStatus === "saving" ? (
             <span className="hidden items-center gap-1 text-[11px] text-[#8C8FA8] sm:inline-flex">
@@ -138,24 +185,22 @@ export function ResumeArtifactPane({
             <option value="double">双栏模板</option>
           </select>
 
-          {/* 恢复上一版 AI 修订 */}
-          {hasRevision ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1 rounded-lg bg-white px-2.5 text-[12px]"
-              onClick={onRestore}
-              disabled={restoring}
-              title="恢复到 AI 改写前的上一版正文"
-            >
-              {restoring ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="size-3.5" />
-              )}
-              <span className="hidden sm:inline">恢复修订</span>
-            </Button>
-          ) : null}
+          {/* 多版本修订历史抽屉入口 */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 rounded-lg bg-white px-2.5 text-[12px]"
+            onClick={onOpenRevisions}
+            title="查看多版本修订历史与对比恢复"
+          >
+            <History className="size-3.5" />
+            <span className="hidden sm:inline">修订历史</span>
+            {revisionCount > 0 ? (
+              <span className="rounded-full bg-[#EEF0FF] px-1.5 py-0 text-[10px] font-semibold text-[#5A6ACF]">
+                {revisionCount}
+              </span>
+            ) : null}
+          </Button>
 
           {/* 导出 PDF / Word 下拉菜单 */}
           <DropdownMenu>
@@ -164,7 +209,8 @@ export function ResumeArtifactPane({
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={exportingFormat !== null}
+                  disabled={exportingFormat !== null || emptyBody}
+                  title={emptyBody ? "正文为空，暂不可导出" : "导出 PDF 或 Word"}
                   className="h-8 gap-1 rounded-lg bg-white px-2.5 text-[12px]"
                 />
               }
@@ -206,8 +252,37 @@ export function ResumeArtifactPane({
         </div>
       </header>
 
-      {/* 内容视图：预览 or Markdown 源码 */}
-      {mode === "preview" ? (
+      {/* 在预览/源码视图下提醒存在待审提案 */}
+      {pendingProposal && effectiveMode !== "diff" ? (
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#5A6ACF]/20 bg-[#EEF0FF]/75 px-4 py-2 text-[12px] text-[#14152B] dark:border-[#6366F1]/30 dark:bg-[#1E2436] dark:text-[#F1F5F9]">
+          <div className="flex min-w-0 items-center gap-2">
+            <GitCompareArrows className="size-3.5 shrink-0 text-[#5A6ACF]" />
+            <span className="truncate font-medium">
+              有待确认的 AI 变更提案：{pendingProposal.summary}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onModeChange("diff")}
+            className="shrink-0 rounded-lg bg-[#5A6ACF] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#4f5dbb]"
+          >
+            去对比确认
+          </button>
+        </div>
+      ) : null}
+
+      {/* 内容视图：Diff 审核 / 预览 / Markdown 源码 */}
+      {effectiveMode === "diff" && pendingProposal ? (
+        <ResumeProposalReview
+          key={pendingProposal.id}
+          proposal={pendingProposal}
+          currentBody={body}
+          templateId={templateId}
+          resolving={resolvingProposal}
+          onAccept={onAcceptProposal}
+          onReject={onRejectProposal}
+        />
+      ) : effectiveMode === "preview" ? (
         <div className="pane-scroll flex-1 overflow-y-auto p-4 sm:p-6">
           <ResumePreview
             body={body}
@@ -241,14 +316,40 @@ export function ResumeArtifactPane({
             </span>
           </div>
 
-          <MarkdownSourceEditor value={body} onChange={onBodyChange} />
+          <MarkdownSourceEditor
+            value={body}
+            onChange={onBodyChange}
+            onQuoteToChat={onQuoteSelection}
+            onSelectionChange={setEditorSelection}
+          />
 
           {/* 底部轻量编辑器状态栏 */}
-          <div className="flex h-7 shrink-0 items-center justify-between border-t border-[#F1F2F8] bg-[#FAFBFF] px-4 text-[11px] text-[#8C8FA8]">
-            <span>
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-t border-[#F1F2F8] bg-[#FAFBFF] px-4 text-[11px] text-[#8C8FA8]">
+            <span className="truncate">
               {body ? body.split("\n").length : 0} 行 · {body.length} 字符
+              {editorSelection
+                ? ` · 已选 L${editorSelection.startLine}${
+                    editorSelection.endLine > editorSelection.startLine
+                      ? `-${editorSelection.endLine}`
+                      : ""
+                  }（${editorSelection.text.length} 字）`
+                : ""}
             </span>
-            <span>Markdown · CodeMirror</span>
+            {editorSelection ? (
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => onQuoteSelection(editorSelection)}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#EEF0FF] px-2 py-0.5 text-[11px] font-semibold text-[#5A6ACF] transition-colors hover:bg-[#5A6ACF] hover:text-white"
+              >
+                <MessageSquareQuote className="size-3" />
+                <span>引用到 AI 对话 ({isMac ? "⌘I" : "Ctrl+I"})</span>
+              </button>
+            ) : (
+              <span className="hidden truncate sm:inline">
+                选中正文按 {shortcutHint} 引用到 AI 对话
+              </span>
+            )}
           </div>
         </div>
       )}

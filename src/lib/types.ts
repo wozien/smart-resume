@@ -15,11 +15,52 @@ export type ResumeMessage = {
   createdAt: string
 }
 
+export type SelectedResumeQuote = {
+  id: string
+  text: string
+  startLine: number
+  endLine: number
+  section: string
+}
+
+export type ResumeProposalTool =
+  | 'writeResumeBody'
+  | 'updateSection'
+  | 'replaceResumeSnippet'
+
+export type ResumeProposalOp = {
+  tool: ResumeProposalTool
+  target?: string
+  summary: string
+}
+
+export type ResumeProposal = {
+  id: string
+  baseBody: string
+  proposedBody: string
+  summary: string
+  operations: ResumeProposalOp[]
+  createdAt: string
+}
+
+export type ResumeRevisionSource = 'ai' | 'manual' | 'restore' | 'initial'
+
+export type ResumeRevision = {
+  id: string
+  summary: string
+  source: ResumeRevisionSource
+  body: string
+  charCount: number
+  createdAt: string
+}
+
 export type ResumeDetail = {
   id: string
   title: string
   body: string
   previousBody: string | null
+  pendingProposal: ResumeProposal | null
+  revisionCount: number
   lastTemplateId: TemplateId
   createdAt: string
   updatedAt: string
