@@ -7,8 +7,15 @@ import { getDb } from '@/db'
 import { modelConfigs, resumeMessages, resumes } from '@/db/schema'
 import { NAMED_SECTIONS } from '@/lib/constants'
 import { decryptSecret } from '@/lib/crypto-secret'
+import { loadUserResumeOverview } from '@/lib/load-resume-overview'
 import { requireUser } from '@/lib/require-user'
 import { computeResumeDiff } from '@/lib/resume-diff'
+import {
+  OVERVIEW_REF_MARKER,
+  OVERVIEW_SECTION_KEYS,
+  pickOverviewSections,
+  summarizeOverview,
+} from '@/lib/resume-overview'
 import { buildSystemPrompt } from '@/lib/resume-prompts'
 import {
   PREAMBLE_TARGET,
@@ -27,6 +34,7 @@ export const maxDuration = 60
 type Ctx = { params: Promise<{ id: string }> }
 
 const SECTION_TARGETS = [PREAMBLE_TARGET, ...NAMED_SECTIONS] as const
+const OVERVIEW_SECTION_FILTERS = ['all', ...OVERVIEW_SECTION_KEYS] as const
 
 function textFromMessage(message: UIMessage) {
   return message.parts
@@ -76,6 +84,7 @@ export async function POST(request: Request, ctx: Ctx) {
     trigger?: 'submit-message' | 'regenerate-message'
     messageId?: string
     replaceFromMessageId?: string
+    includeOverview?: boolean
   }
   try {
     payload = (await request.json()) as typeof payload
@@ -338,12 +347,93 @@ export async function POST(request: Request, ctx: Ctx) {
 
   try {
     const sanitizedMessages = sanitizeMessagesForModel(messages)
+    const overviewReferenced =
+      Boolean(payload.includeOverview) ||
+      Boolean(pendingUserMessage?.content.includes(OVERVIEW_REF_MARKER))
+
     const result = streamText({
       model: openai(config.modelName),
-      system: buildSystemPrompt(resume.body, resume.pendingProposal),
+      system: buildSystemPrompt(resume.body, resume.pendingProposal, {
+        overviewReferenced,
+      }),
       messages: await convertToModelMessages(sanitizedMessages),
       abortSignal: request.signal,
       tools: {
+        readUserOverview: tool({
+          description:
+            '只读检索用户在个人中心维护的结构化「简历概况」（基本信息、工作经历、项目经历、教育经历、技能、个人总结）。仅在用户主动提及参考/补充概况内容，或显式引用「@简历概况」时按需调用；不会修改任何数据。',
+          inputSchema: z.object({
+            sections: z
+              .array(z.enum(OVERVIEW_SECTION_FILTERS))
+              .optional()
+              .describe(
+                '按需指定要读取的概况模块（basics / summary / work / projects / education / skills 或 all）；不传默认读取全部。',
+              ),
+            purpose: z
+              .string()
+              .max(80)
+              .optional()
+              .describe('一句话说明本次读取目的，例如“筛选与后端相关的项目经历”'),
+          }),
+          execute: async ({ sections, purpose }, { toolCallId }) => {
+            const cleanPurpose = purpose?.trim() || undefined
+            const overview = await loadUserResumeOverview(user.id)
+            const stats = summarizeOverview(overview)
+
+            if (!stats.hasContent) {
+              recordedToolParts.push({
+                type: 'tool-readUserOverview',
+                toolCallId,
+                state: 'output-available',
+                input: { purpose: cleanPurpose, sections },
+                output: {
+                  ok: true,
+                  empty: true,
+                  filledSections: [],
+                  summary: '个人中心「简历概况」暂无已填写内容',
+                },
+              })
+              return {
+                ok: true as const,
+                empty: true,
+                message:
+                  '用户在个人中心尚未填写「简历概况」。请友好说明，并改为直接在对话中向用户收集信息。',
+              }
+            }
+
+            const { selected, includedLabels } = pickOverviewSections(
+              overview,
+              sections,
+            )
+            const hasSelected = includedLabels.length > 0
+            const summaryText = hasSelected
+              ? includedLabels.join(' · ')
+              : `所选模块暂无内容（概况已有：${stats.brief}）`
+
+            recordedToolParts.push({
+              type: 'tool-readUserOverview',
+              toolCallId,
+              state: 'output-available',
+              input: { purpose: cleanPurpose, sections },
+              output: {
+                ok: true,
+                empty: !hasSelected,
+                filledSections: hasSelected
+                  ? includedLabels
+                  : stats.filledSections,
+                summary: summaryText,
+              },
+            })
+
+            return {
+              ok: true as const,
+              empty: !hasSelected,
+              summary: summaryText,
+              filledSections: stats.filledSections,
+              overview: selected,
+            }
+          },
+        }),
         replaceResumeSnippet: tool({
           description:
             '精确替换简历正文中的一小段原文（如某一条经历或某一句话）。局部微调时最优先使用，不会改动其它内容，会生成待确认的 Diff 变更提案。',

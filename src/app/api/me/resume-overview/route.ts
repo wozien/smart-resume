@@ -2,35 +2,16 @@ import { eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { getDb } from '@/db'
 import { resumeOverviews } from '@/db/schema'
+import { loadUserResumeOverview } from '@/lib/load-resume-overview'
 import { requireUser } from '@/lib/require-user'
-import { EMPTY_OVERVIEW, parseOverview } from '@/lib/resume-overview'
-import type { ResumeOverview } from '@/lib/types'
-
-function toOverview(row: {
-  basics: ResumeOverview['basics']
-  work: ResumeOverview['work']
-  projects: ResumeOverview['projects']
-  education: ResumeOverview['education']
-  skills: ResumeOverview['skills']
-  summary: string
-}): ResumeOverview {
-  const parsed = parseOverview(row)
-  return parsed.success ? parsed.data : EMPTY_OVERVIEW
-}
+import { parseOverview } from '@/lib/resume-overview'
 
 export async function GET() {
   const { user, error } = await requireUser()
   if (error) return error
 
-  const db = getDb()
-  const [row] = await db
-    .select()
-    .from(resumeOverviews)
-    .where(eq(resumeOverviews.userId, user.id))
-    .limit(1)
-
-  if (!row) return NextResponse.json(EMPTY_OVERVIEW)
-  return NextResponse.json(toOverview(row))
+  const overview = await loadUserResumeOverview(user.id)
+  return NextResponse.json(overview)
 }
 
 export async function PUT(request: Request) {

@@ -30,10 +30,12 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { TemplateId } from '@/lib/constants'
 import { takePendingPrompt } from '@/lib/pending-prompt'
+import { EMPTY_OVERVIEW, summarizeOverview } from '@/lib/resume-overview'
 import type {
   ModelConfigPublic,
   ResumeDetail,
   ResumeMessageMetadata,
+  ResumeOverview,
   ResumeProposal,
   SelectedResumeQuote,
 } from '@/lib/types'
@@ -279,6 +281,12 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     queryFn: () => api<ModelConfigPublic>('/api/me/model-config'),
   })
 
+  const overviewQuery = useQuery({
+    queryKey: ['resume-overview'],
+    queryFn: () => api<ResumeOverview>('/api/me/resume-overview'),
+  })
+  const overviewSummary = summarizeOverview(overviewQuery.data ?? EMPTY_OVERVIEW)
+
   useEffect(() => {
     return () => {
       if (saveTimerRef.current) {
@@ -395,10 +403,17 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     }
   }, [id, sendMessage])
 
-  async function handleSendChatMessage(text: string) {
+  async function handleSendChatMessage(
+    text: string,
+    options?: { includeOverview?: boolean },
+  ) {
     chat.clearError()
     await flushPendingBodySave()
-    void chat.sendMessage({ text })
+    if (options?.includeOverview) {
+      void chat.sendMessage({ text }, { body: { includeOverview: true } })
+    } else {
+      void chat.sendMessage({ text })
+    }
   }
 
   function handleStopChat() {
@@ -666,7 +681,11 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             status={chat.status}
             chatError={chat.error}
             onClearError={() => chat.clearError()}
-            onSendMessage={(text) => void handleSendChatMessage(text)}
+            onSendMessage={(text, options) =>
+              void handleSendChatMessage(text, options)
+            }
+            overviewSummary={overviewSummary}
+            overviewLoading={overviewQuery.isLoading}
             onStop={handleStopChat}
             onRegenerate={(messageId) => void handleRegenerateMessage(messageId)}
             onEditMessage={(messageId, nextText) =>

@@ -13,6 +13,7 @@ export type PersistedResumeToolType =
   | 'tool-updateSection'
   | 'tool-replaceResumeSnippet'
   | 'tool-updateResumeTitle'
+  | 'tool-readUserOverview'
 
 export type PersistedResumeToolPart = {
   type: PersistedResumeToolType
@@ -22,6 +23,8 @@ export type PersistedResumeToolPart = {
     section?: string
     summary?: string
     title?: string
+    purpose?: string
+    sections?: string[]
   }
   output?: {
     ok?: boolean
@@ -33,6 +36,8 @@ export type PersistedResumeToolPart = {
     removedLines?: number
     title?: string
     proposalId?: string
+    empty?: boolean
+    filledSections?: string[]
   }
 }
 

@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowUp,
+  BookUser,
   Code2,
   FileText,
   KeyRound,
@@ -20,7 +21,8 @@ import { BrandMark } from '@/components/brand-logo'
 import { api } from '@/lib/api'
 import { UNNAMED_TITLE } from '@/lib/constants'
 import { setPendingPrompt } from '@/lib/pending-prompt'
-import type { ModelConfigPublic } from '@/lib/types'
+import { EMPTY_OVERVIEW, summarizeOverview } from '@/lib/resume-overview'
+import type { ModelConfigPublic, ResumeOverview } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const QUICK_PROMPTS = [
@@ -55,7 +57,7 @@ export default function AppShell() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [draft, setDraft] = useState('')
   const [pendingAction, setPendingAction] = useState<
-    'prompt' | 'import' | 'blank' | null
+    'prompt' | 'import' | 'blank' | 'overview' | null
   >(null)
 
   const modelConfig = useQuery({
@@ -63,11 +65,19 @@ export default function AppShell() {
     queryFn: () => api<ModelConfigPublic>('/api/me/model-config'),
   })
 
+  const overviewQuery = useQuery({
+    queryKey: ['resume-overview'],
+    queryFn: () => api<ResumeOverview>('/api/me/resume-overview'),
+  })
+
+  const overviewSummary = summarizeOverview(overviewQuery.data ?? EMPTY_OVERVIEW)
+
   const create = useMutation({
     mutationFn: (payload: {
       title?: string
       body?: string
       filename?: string
+      fromOverview?: boolean
       initialPrompt?: string
       mode?: 'source' | 'preview'
     }) =>
@@ -77,11 +87,15 @@ export default function AppShell() {
           title: payload.title,
           body: payload.body,
           filename: payload.filename,
+          fromOverview: payload.fromOverview,
         }),
       }),
     onSuccess: (data, variables) => {
       if (variables.initialPrompt) {
         setPendingPrompt(data.id, variables.initialPrompt)
+      }
+      if (variables.fromOverview) {
+        toast.success('已从「简历概况」复制生成新简历')
       }
       void queryClient.invalidateQueries({ queryKey: ['resumes'] })
       const query = variables.mode === 'source' ? '?mode=source' : ''
@@ -127,6 +141,17 @@ export default function AppShell() {
       body: '',
       mode: 'source',
     })
+  }
+
+  function handleCreateFromOverview() {
+    if (create.isPending) return
+    if (!overviewQuery.isLoading && !overviewSummary.hasContent) {
+      toast.info('个人中心「简历概况」暂无内容，请先填写并保存')
+      router.push('/account?tab=overview')
+      return
+    }
+    setPendingAction('overview')
+    create.mutate({ fromOverview: true })
   }
 
   const configured = modelConfig.data?.configured !== false
@@ -204,6 +229,22 @@ export default function AppShell() {
                   <span>{item.label}</span>
                 </button>
               ))}
+              {overviewSummary.hasContent ? (
+                <button
+                  type="button"
+                  disabled={create.isPending}
+                  onClick={handleCreateFromOverview}
+                  title={`一键复制以下概况到新简历：${overviewSummary.brief}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#5A6ACF]/35 bg-[#EEF0FF]/70 px-4 py-2 text-[13px] font-semibold text-[#5A6ACF] shadow-[0_1px_2px_rgba(90,106,207,.08)] transition-all hover:border-[#5A6ACF]/60 hover:bg-[#EEF0FF] disabled:opacity-50"
+                >
+                  {pendingAction === 'overview' ? (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <BookUser className="size-3.5" />
+                  )}
+                  <span>从简历概况一键创建 &gt;</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 disabled={create.isPending}
@@ -249,6 +290,30 @@ export default function AppShell() {
                     <button
                       type="button"
                       disabled={create.isPending}
+                      onClick={handleCreateFromOverview}
+                      title={
+                        overviewSummary.hasContent
+                          ? `复制概况内容（${overviewSummary.brief}）初始化新简历`
+                          : '前往个人中心填写「简历概况」后即可一键创建'
+                      }
+                      className={cn(
+                        'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[12px] font-medium transition-colors disabled:opacity-50',
+                        overviewSummary.hasContent
+                          ? 'border-[#5A6ACF]/30 bg-[#EEF0FF]/60 text-[#5A6ACF] hover:bg-[#EEF0FF]'
+                          : 'border-[#E7E9F3] bg-[#F6F7FB] text-[#565A78] hover:bg-[#EEF0FF] hover:text-[#5A6ACF]',
+                      )}
+                    >
+                      {pendingAction === 'overview' ? (
+                        <Loader2 className="size-3.5 animate-spin text-[#5A6ACF]" />
+                      ) : (
+                        <BookUser className="size-3.5" />
+                      )}
+                      从简历概况创建
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={create.isPending}
                       onClick={() => fileRef.current?.click()}
                       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E7E9F3] bg-[#F6F7FB] px-3 text-[12px] font-medium text-[#565A78] transition-colors hover:bg-[#EEF0FF] hover:text-[#5A6ACF] disabled:opacity-50"
                     >
@@ -274,7 +339,7 @@ export default function AppShell() {
                       空白源码编辑
                     </button>
 
-                    <span className="hidden items-center gap-1 rounded-full px-2.5 py-1 text-[12px] text-[#8C8FA8] sm:inline-flex">
+                    <span className="hidden items-center gap-1 rounded-full px-2.5 py-1 text-[12px] text-[#8C8FA8] md:inline-flex">
                       <Wand2 className="size-3.5 text-[#5A6ACF]" />
                       自动创建简历并同步预览
                     </span>
@@ -305,11 +370,13 @@ export default function AppShell() {
               <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#EEF0FF] px-3.5 py-1.5 text-[12px] font-medium text-[#5A6ACF]">
                 <Loader2 className="size-3.5 animate-spin" />
                 <span>
-                  {pendingAction === 'import'
-                    ? '正在导入简历并初始化工作台…'
-                    : pendingAction === 'blank'
-                      ? '正在创建空白简历工作台…'
-                      : '正在创建简历并进入 Agent 对话…'}
+                  {pendingAction === 'overview'
+                    ? '正在从「简历概况」复制并初始化新简历…'
+                    : pendingAction === 'import'
+                      ? '正在导入简历并初始化工作台…'
+                      : pendingAction === 'blank'
+                        ? '正在创建空白简历工作台…'
+                        : '正在创建简历并进入 Agent 对话…'}
                 </span>
               </div>
             ) : (

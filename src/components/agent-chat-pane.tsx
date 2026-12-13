@@ -4,6 +4,8 @@ import type { ChatStatus, UIMessage } from 'ai'
 import {
   AlertCircle,
   ArrowUp,
+  ArrowUpRight,
+  BookUser,
   Check,
   CheckCircle2,
   Copy,
@@ -24,15 +26,21 @@ import {
   X,
 } from 'lucide-react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { toast } from 'sonner'
 import { AppFrameNavButtons } from '@/components/app-frame'
 import { BrandMark } from '@/components/brand-logo'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  OVERVIEW_REF_MARKER,
+  type OverviewSummary,
+} from '@/lib/resume-overview'
 import type {
   PersistedResumeToolPart,
   ResumeMessageMetadata,
@@ -67,6 +75,28 @@ const QUOTE_QUICK_ACTIONS = [
   },
 ] as const
 
+const OVERVIEW_CREATE_ACTIONS = [
+  {
+    label: '基于概况起草完整简历',
+    instruction: '请读取我的个人中心「简历概况」，帮我整理起草一份结构清晰的完整简历初稿。',
+  },
+  {
+    label: '按目标岗位筛选概况生成',
+    instruction: '请先读取我的「简历概况」，询问我的目标岗位后，筛选最匹配的经历为我定制简历。',
+  },
+] as const
+
+const OVERVIEW_POLISH_ACTIONS = [
+  {
+    label: '挑选相关项目补充',
+    instruction: '请读取我的「简历概况」，挑选与当前简历方向最契合的项目经历润色后补充进来。',
+  },
+  {
+    label: '核对补全遗漏经历/技能',
+    instruction: '请对照我的「简历概况」检查当前简历是否有遗漏的重要工作经历、教育背景或技能，并给出补充建议。',
+  },
+] as const
+
 function formatQuoteLineLabel(quote: SelectedResumeQuote): string {
   return quote.startLine === quote.endLine
     ? `L${quote.startLine}`
@@ -76,16 +106,23 @@ function formatQuoteLineLabel(quote: SelectedResumeQuote): string {
 function composeMessageWithQuotes(
   quotes: SelectedResumeQuote[],
   instruction: string,
+  includeOverview = false,
 ): string {
-  if (quotes.length === 0) return instruction
-  const blocks = quotes.map((quote) => {
+  const prefixBlocks: string[] = []
+  if (includeOverview) {
+    prefixBlocks.push(OVERVIEW_REF_MARKER)
+  }
+  for (const quote of quotes) {
     const lineRange =
       quote.startLine === quote.endLine
         ? `第 ${quote.startLine} 行`
         : `第 ${quote.startLine}-${quote.endLine} 行`
-    return `> 引用正文（${quote.section} · ${lineRange}）：\n\`\`\`markdown\n${quote.text}\n\`\`\``
-  })
-  return `${blocks.join('\n\n')}\n\n${instruction}`
+    prefixBlocks.push(
+      `> 引用正文（${quote.section} · ${lineRange}）：\n\`\`\`markdown\n${quote.text}\n\`\`\``,
+    )
+  }
+  if (prefixBlocks.length === 0) return instruction
+  return `${prefixBlocks.join('\n\n')}\n\n${instruction}`
 }
 
 type ParsedUserQuote = {
@@ -94,14 +131,21 @@ type ParsedUserQuote = {
 }
 
 function parseUserMessageQuotes(raw: string): {
+  hasOverviewRef: boolean
   quotes: ParsedUserQuote[]
   quotePrefix: string
   body: string
 } {
+  let rest = raw
+  let hasOverviewRef = false
+  if (rest.startsWith(OVERVIEW_REF_MARKER)) {
+    hasOverviewRef = true
+    rest = rest.slice(OVERVIEW_REF_MARKER.length).replace(/^\n+/, '')
+  }
+
   const pattern =
     /^> 引用正文（([^）]+)）：\n```markdown\n([\s\S]*?)\n```\n*/
   const quotes: ParsedUserQuote[] = []
-  let rest = raw
   while (true) {
     const match = rest.match(pattern)
     if (!match) break
@@ -109,7 +153,7 @@ function parseUserMessageQuotes(raw: string): {
     rest = rest.slice(match[0].length)
   }
   const quotePrefix = raw.slice(0, raw.length - rest.length)
-  return { quotes, quotePrefix, body: rest.trim() }
+  return { hasOverviewRef, quotes, quotePrefix, body: rest.trim() }
 }
 
 function UserMessageBubble({
@@ -121,28 +165,29 @@ function UserMessageBubble({
   canAct: boolean
   onEditSubmit: (nextFullText: string) => void
 }) {
-  const { quotes, quotePrefix, body } = parseUserMessageQuotes(text)
+  const { hasOverviewRef, quotes, quotePrefix, body } =
+    parseUserMessageQuotes(text)
+  const hasAttachments = hasOverviewRef || quotes.length > 0
   const [editing, setEditing] = useState(false)
   const [editDraft, setEditDraft] = useState(body || text)
   const [copied, setCopied] = useState(false)
 
   function startEdit() {
-    setEditDraft(quotes.length > 0 ? body : text)
+    setEditDraft(hasAttachments ? body : text)
     setEditing(true)
   }
 
   function submitEdit() {
     const trimmed = editDraft.trim()
     if (!trimmed) return
-    const nextFullText =
-      quotes.length > 0 ? `${quotePrefix}${trimmed}` : trimmed
+    const nextFullText = hasAttachments ? `${quotePrefix}${trimmed}` : trimmed
     setEditing(false)
     onEditSubmit(nextFullText)
   }
 
   async function handleCopy() {
     try {
-      await navigator.clipboard.writeText(quotes.length > 0 ? body || text : text)
+      await navigator.clipboard.writeText(hasAttachments ? body || text : text)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -153,6 +198,12 @@ function UserMessageBubble({
   if (editing) {
     return (
       <div className="w-full max-w-[88%] rounded-2xl border border-[#5A6ACF]/45 bg-white p-3 shadow-sm dark:border-[#6366F1]/50 dark:bg-[#161926]">
+        {hasOverviewRef ? (
+          <div className="mb-2 inline-flex items-center gap-1 rounded-full border border-[#5A6ACF]/25 bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#5A6ACF]">
+            <BookUser className="size-3" />
+            <span>@简历概况</span>
+          </div>
+        ) : null}
         {quotes.length > 0 ? (
           <div className="mb-2 space-y-1">
             {quotes.map((quote, index) => (
@@ -215,28 +266,36 @@ function UserMessageBubble({
 
   return (
     <div className="group flex max-w-[85%] flex-col items-end">
-      {quotes.length === 0 ? (
+      {!hasAttachments ? (
         <div className="rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-white shadow-xs">
           {text}
         </div>
       ) : (
         <div className="space-y-2 rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-xs">
-          <div className="space-y-1.5">
-            {quotes.map((quote, index) => (
-              <div
-                key={`${quote.header}-${index}`}
-                className="rounded-xl border border-white/20 bg-white/12 px-2.5 py-1.5 text-[12px]"
-              >
-                <div className="mb-0.5 flex items-center gap-1 font-medium text-white/85">
-                  <MessageSquareQuote className="size-3 shrink-0" />
-                  <span>{quote.header}</span>
+          {hasOverviewRef ? (
+            <div className="inline-flex items-center gap-1 rounded-full border border-white/25 bg-white/15 px-2.5 py-0.5 text-[11.5px] font-medium text-white">
+              <BookUser className="size-3 shrink-0" />
+              <span>@简历概况</span>
+            </div>
+          ) : null}
+          {quotes.length > 0 ? (
+            <div className="space-y-1.5">
+              {quotes.map((quote, index) => (
+                <div
+                  key={`${quote.header}-${index}`}
+                  className="rounded-xl border border-white/20 bg-white/12 px-2.5 py-1.5 text-[12px]"
+                >
+                  <div className="mb-0.5 flex items-center gap-1 font-medium text-white/85">
+                    <MessageSquareQuote className="size-3 shrink-0" />
+                    <span>{quote.header}</span>
+                  </div>
+                  <p className="line-clamp-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
+                    {quote.snippet}
+                  </p>
                 </div>
-                <p className="line-clamp-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
-                  {quote.snippet}
-                </p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : null}
           {body ? <div className="whitespace-pre-wrap">{body}</div> : null}
         </div>
       )}
@@ -340,12 +399,14 @@ type ResumeToolType =
   | 'tool-updateSection'
   | 'tool-replaceResumeSnippet'
   | 'tool-updateResumeTitle'
+  | 'tool-readUserOverview'
 
 const RESUME_TOOL_TYPES = new Set<string>([
   'tool-writeResumeBody',
   'tool-updateSection',
   'tool-replaceResumeSnippet',
   'tool-updateResumeTitle',
+  'tool-readUserOverview',
 ])
 
 type ResumeToolPart = {
@@ -360,6 +421,8 @@ type ResumeToolPart = {
     newText?: string
     summary?: string
     title?: string
+    purpose?: string
+    sections?: string[]
   }
   output?: {
     ok?: boolean
@@ -371,6 +434,8 @@ type ResumeToolPart = {
     removedLines?: number
     title?: string
     proposalId?: string
+    empty?: boolean
+    filledSections?: string[]
   }
   errorText?: string
 }
@@ -439,6 +504,11 @@ function ThinkingIndicator({ label = '正在思考与分析…' }: { label?: str
 }
 
 function runningLabelForTool(part: ResumeToolPart): string {
+  if (part.type === 'tool-readUserOverview') {
+    return part.input?.purpose
+      ? `正在读取个人中心「简历概况」：${part.input.purpose}…`
+      : '正在按需读取个人中心「简历概况」…'
+  }
   if (part.type === 'tool-replaceResumeSnippet') {
     return '正在生成局部微调提案…'
   }
@@ -455,6 +525,14 @@ function runningLabelForTool(part: ResumeToolPart): string {
 
 function doneLabelForTool(part: ResumeToolPart): string {
   const summary = part.output?.summary ?? part.input?.summary
+  if (part.type === 'tool-readUserOverview') {
+    if (part.output?.empty) {
+      return '已检索个人中心「简历概况」（暂无可用内容）'
+    }
+    return part.input?.purpose
+      ? `已按需读取「简历概况」：${part.input.purpose}`
+      : '已按需读取个人中心「简历概况」'
+  }
   if (part.type === 'tool-updateResumeTitle') {
     const title = part.output?.title ?? part.input?.title
     return title ? `已更新简历标题为「${title}」` : '已更新简历标题'
@@ -510,7 +588,11 @@ function ResumeToolCard({
     return (
       <div className="flex items-center gap-2 rounded-xl border border-[#E7E9F3] bg-[#FAFBFF] px-3.5 py-2.5 text-[12.5px] text-[#565A78] dark:border-[#23283B] dark:bg-[#121521] dark:text-[#94A3B8]">
         <Square className="size-3 shrink-0 fill-current text-[#8C8FA8]" />
-        <span>已中止本次修改提案（未应用变更）</span>
+        <span>
+          {part.type === 'tool-readUserOverview'
+            ? '已中止读取个人中心「简历概况」'
+            : '已中止本次修改提案（未应用变更）'}
+        </span>
       </div>
     )
   }
@@ -520,7 +602,11 @@ function ResumeToolCard({
     return (
       <div className="flex items-center gap-2.5 rounded-xl border border-[#F04438]/30 bg-[#FEF3F2] px-3.5 py-2.5 text-[13px] text-[#B42318]">
         <AlertCircle className="size-4 shrink-0" />
-        <span>修改未命中：{reason}</span>
+        <span>
+          {part.type === 'tool-readUserOverview'
+            ? `读取简历概况失败：${reason}`
+            : `修改未命中：${reason}`}
+        </span>
       </div>
     )
   }
@@ -541,6 +627,46 @@ function ResumeToolCard({
             </span>
           ) : null}
         </div>
+      </div>
+    )
+  }
+
+  if (part.type === 'tool-readUserOverview') {
+    const isEmpty = part.output?.empty === true
+    const detailText =
+      part.output?.summary ??
+      (part.output?.filledSections?.length
+        ? part.output.filledSections.join(' · ')
+        : undefined)
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E7E9F3] bg-white px-3.5 py-2 text-[12.5px] text-[#565A78] dark:border-[#23283B] dark:bg-[#161926] dark:text-[#94A3B8]">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <BookUser
+            className={cn(
+              'size-4 shrink-0',
+              isEmpty ? 'text-[#8C8FA8]' : 'text-[#5A6ACF]',
+            )}
+          />
+          <div className="min-w-0 flex-1">
+            <span className="block truncate font-semibold text-[#14152B] dark:text-[#F1F5F9]">
+              {doneLabelForTool(part)}
+            </span>
+            {detailText ? (
+              <span className="mt-0.5 block truncate text-[11px] text-[#8C8FA8]">
+                {detailText}
+              </span>
+            ) : null}
+          </div>
+        </div>
+        {isEmpty ? (
+          <Link
+            href="/account?tab=overview"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#EEF0FF] px-2.5 py-1 text-[11.5px] font-semibold text-[#5A6ACF] transition-colors hover:bg-[#5A6ACF] hover:text-white"
+          >
+            去填写概况
+            <ArrowUpRight className="size-3" />
+          </Link>
+        ) : null}
       </div>
     )
   }
@@ -640,6 +766,8 @@ export function AgentChatPane({
   onRemoveQuote,
   onClearQuotes,
   focusSignal,
+  overviewSummary,
+  overviewLoading,
 }: {
   title: string
   onTitleChange: (value: string) => void
@@ -651,7 +779,10 @@ export function AgentChatPane({
   status: ChatStatus
   chatError: Error | undefined
   onClearError: () => void
-  onSendMessage: (text: string) => void
+  onSendMessage: (
+    text: string,
+    options?: { includeOverview?: boolean },
+  ) => void
   onStop: () => void
   onRegenerate: (messageId?: string) => void
   onEditMessage: (messageId: string, nextText: string) => void
@@ -666,8 +797,12 @@ export function AgentChatPane({
   onRemoveQuote: (id: string) => void
   onClearQuotes: () => void
   focusSignal: number
+  overviewSummary: OverviewSummary
+  overviewLoading: boolean
 }) {
+  const router = useRouter()
   const [draft, setDraft] = useState('')
+  const [attachOverview, setAttachOverview] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
@@ -688,18 +823,43 @@ export function AgentChatPane({
     return () => cancelAnimationFrame(frame)
   }, [focusSignal])
 
-  function handleSend(text: string) {
+  function handleSend(text: string, overrideIncludeOverview?: boolean) {
     const trimmed = text.trim()
     if (!trimmed || busy || !configured) return
-    const composed = composeMessageWithQuotes(quotedSelections, trimmed)
+    const includeOverview = overrideIncludeOverview ?? attachOverview
+    const composed = composeMessageWithQuotes(
+      quotedSelections,
+      trimmed,
+      includeOverview,
+    )
     setDraft('')
     if (quotedSelections.length > 0) {
       onClearQuotes()
     }
-    onSendMessage(composed)
+    if (attachOverview) {
+      setAttachOverview(false)
+    }
+    onSendMessage(composed, { includeOverview })
+  }
+
+  function handleToggleOverviewRef() {
+    if (!overviewLoading && !overviewSummary.hasContent) {
+      toast.info('个人中心「简历概况」暂无内容，填写后即可随时 @ 引用', {
+        action: {
+          label: '去填写',
+          onClick: () => router.push('/account?tab=overview'),
+        },
+      })
+      return
+    }
+    setAttachOverview((prev) => !prev)
+    textareaRef.current?.focus()
   }
 
   const suggestions = emptyBody ? CREATE_SUGGESTIONS : POLISH_SUGGESTIONS
+  const overviewQuickActions = emptyBody
+    ? OVERVIEW_CREATE_ACTIONS
+    : OVERVIEW_POLISH_ACTIONS
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-linear-to-b from-[#FAFBFF] to-[#F6F7FB]">
@@ -845,6 +1005,28 @@ export function AgentChatPane({
               </p>
 
               <div className="mt-6 flex flex-wrap justify-center gap-2">
+                {overviewSummary.hasContent ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      handleSend(
+                        emptyBody
+                          ? '请读取我的个人中心「简历概况」，整理起草一份完整的中文简历初稿'
+                          : '请读取我的个人中心「简历概况」，挑选与当前简历方向相关的经历或项目补充润色',
+                        true,
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#5A6ACF]/35 bg-[#EEF0FF]/70 px-4 py-2 text-[13px] font-semibold text-[#5A6ACF] shadow-2xs transition-all hover:border-[#5A6ACF]/60 hover:bg-[#EEF0FF] disabled:opacity-50"
+                  >
+                    <BookUser className="size-3.5" />
+                    <span>
+                      {emptyBody
+                        ? '读取「简历概况」快速起草简历'
+                        : '从「简历概况」挑选经历补充到当前简历'}
+                    </span>
+                  </button>
+                ) : null}
                 {suggestions.map((promptText) => (
                   <button
                     key={promptText}
@@ -1021,11 +1203,54 @@ export function AgentChatPane({
           <div
             className={cn(
               'rounded-2xl border bg-white p-3 shadow-[0_4px_20px_rgba(20,21,43,.05)] transition-all focus-within:border-[#5A6ACF]/50 focus-within:shadow-[0_8px_28px_rgba(90,106,207,.12)]',
-              quotedSelections.length > 0
+              quotedSelections.length > 0 || attachOverview
                 ? 'border-[#5A6ACF]/45'
                 : 'border-[#E7E9F3]',
             )}
           >
+            {attachOverview ? (
+              <div className="mb-2 space-y-2 border-b border-[#F1F2F8] pb-2.5 dark:border-[#1E2436]">
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-[#5A6ACF]/25 bg-[#EEF0FF]/60 px-2.5 py-1.5 text-[12px] dark:border-[#6366F1]/35 dark:bg-[#1E2436]">
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <BookUser className="size-3.5 shrink-0 text-[#5A6ACF]" />
+                    <span className="shrink-0 font-semibold text-[#5A6ACF]">
+                      @简历概况
+                    </span>
+                    <span className="truncate text-[11px] text-[#565A78] dark:text-[#94A3B8]">
+                      {overviewSummary.brief
+                        ? `本轮将按需读取：${overviewSummary.brief}`
+                        : '本轮将按需读取个人中心简历概况'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAttachOverview(false)}
+                    aria-label="取消引用简历概况"
+                    className="flex size-5 shrink-0 items-center justify-center rounded-md text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#B42318] dark:hover:bg-[#161926]"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+
+                {configured && !draft.trim() && quotedSelections.length === 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[#8C8FA8]">快捷指令：</span>
+                    {overviewQuickActions.map((action) => (
+                      <button
+                        key={action.label}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => handleSend(action.instruction, true)}
+                        className="rounded-full border border-[#E7E9F3] bg-[#FAFBFF] px-2.5 py-0.5 text-[11px] font-medium text-[#565A78] transition-colors hover:border-[#5A6ACF]/40 hover:bg-[#EEF0FF] hover:text-[#5A6ACF] disabled:opacity-50 dark:border-[#23283B] dark:bg-[#121521]"
+                      >
+                        {action.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
             {quotedSelections.length > 0 ? (
               <div className="mb-2 space-y-2 border-b border-[#F1F2F8] pb-2.5 dark:border-[#1E2436]">
                 <div className="flex items-center justify-between gap-2">
@@ -1114,24 +1339,52 @@ export function AgentChatPane({
               placeholder={
                 !configured
                   ? '请先在设置中配置模型密钥…'
-                  : quotedSelections.length > 0
-                    ? '说明你想怎么改上方引用片段（例如：精简为两行、突出性能指标）…'
-                    : emptyBody
-                      ? '回答 Agent 的提问，或直接粘贴你的经历描述（Enter 发送，Shift + Enter 换行）…'
-                      : '告诉 Agent 你想润色哪一段、补充什么指标或针对哪个岗位优化…'
+                  : attachOverview
+                    ? '已引用「简历概况」，说明你想筛选哪类经历或针对什么岗位改写（例如：挑两段后端项目补充进来）…'
+                    : quotedSelections.length > 0
+                      ? '说明你想怎么改上方引用片段（例如：精简为两行、突出性能指标）…'
+                      : emptyBody
+                        ? '回答 Agent 的提问，或直接粘贴你的经历描述（Enter 发送，Shift + Enter 换行）…'
+                        : '告诉 Agent 你想润色哪一段、补充什么指标或针对哪个岗位优化…'
               }
               className="max-h-36 min-h-[52px] w-full resize-none bg-transparent px-1 py-0.5 text-[14px] leading-relaxed text-[#14152B] placeholder:text-[#8C8FA8] focus:outline-none disabled:opacity-60"
             />
 
             <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2 text-[11px] text-[#8C8FA8]">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#8C8FA8]">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#F6F7FB] px-2.5 py-1 font-medium text-[#565A78]">
                   <Wand2 className="size-3 text-[#5A6ACF]" />
                   {emptyBody ? '创建模式' : '润色模式'}
                 </span>
-                <span className="hidden sm:inline">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        disabled={!configured || busy}
+                        onClick={handleToggleOverviewRef}
+                        aria-pressed={attachOverview}
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium transition-colors disabled:opacity-50',
+                          attachOverview
+                            ? 'border-[#5A6ACF]/45 bg-[#EEF0FF] text-[#5A6ACF]'
+                            : 'border-[#E7E9F3] bg-white text-[#565A78] hover:border-[#5A6ACF]/35 hover:bg-[#EEF0FF]/60 hover:text-[#5A6ACF]',
+                        )}
+                      />
+                    }
+                  >
+                    <BookUser className="size-3" />
+                    <span>@简历概况</span>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" sideOffset={6}>
+                    {overviewSummary.hasContent
+                      ? `按需让 AI 读取个人中心「简历概况」（${overviewSummary.brief}）`
+                      : '个人中心「简历概况」暂无内容，点击去填写'}
+                  </TooltipContent>
+                </Tooltip>
+                <span className="hidden md:inline">
                   <FileCheck2 className="mr-1 inline size-3 text-[#8C8FA8]" />
-                  AI 修改会生成待审 Diff 提案，确认后写入正文
+                  AI 修改会生成待审 Diff 提案
                 </span>
               </div>
 
