@@ -8,10 +8,44 @@ export type ResumeListItem = {
   preview: string
 }
 
+export type PersistedResumeToolType =
+  | 'tool-writeResumeBody'
+  | 'tool-updateSection'
+  | 'tool-replaceResumeSnippet'
+  | 'tool-updateResumeTitle'
+
+export type PersistedResumeToolPart = {
+  type: PersistedResumeToolType
+  toolCallId: string
+  state: 'output-available' | 'output-error'
+  input?: {
+    section?: string
+    summary?: string
+    title?: string
+  }
+  output?: {
+    ok?: boolean
+    error?: string
+    unchanged?: boolean
+    summary?: string
+    hunkCount?: number
+    addedLines?: number
+    removedLines?: number
+    title?: string
+    proposalId?: string
+  }
+}
+
+export type ResumeMessageMetadata = {
+  toolParts?: PersistedResumeToolPart[]
+  aborted?: boolean
+}
+
 export type ResumeMessage = {
   id: string
   role: 'user' | 'assistant'
   content: string
+  toolParts?: PersistedResumeToolPart[] | null
   createdAt: string
 }
 

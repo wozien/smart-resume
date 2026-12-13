@@ -1,5 +1,9 @@
 import { boolean, index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
-import type { ResumeProposal, ResumeRevisionSource } from '@/lib/types'
+import type {
+  PersistedResumeToolPart,
+  ResumeProposal,
+  ResumeRevisionSource,
+} from '@/lib/types'
 
 export const user = pgTable('user', {
   id: text('id').primaryKey(),
@@ -175,6 +179,7 @@ export const resumeMessages = pgTable('resume_messages', {
     .references(() => resumes.id, { onDelete: 'cascade' }),
   role: text('role').notNull(),
   content: text('content').notNull(),
+  parts: jsonb('parts').$type<PersistedResumeToolPart[] | null>(),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
     .notNull()
     .defaultNow(),

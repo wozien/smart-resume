@@ -1,6 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai'
 import { convertToModelMessages, stepCountIs, streamText, tool, type UIMessage } from 'ai'
-import { and, eq } from 'drizzle-orm'
+import { and, desc, eq, gt, gte } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getDb } from '@/db'
@@ -16,7 +16,11 @@ import {
   replaceSnippetInMarkdown,
   type EditableSectionTarget,
 } from '@/lib/resume-sections'
-import type { ResumeProposal, ResumeProposalOp } from '@/lib/types'
+import type {
+  PersistedResumeToolPart,
+  ResumeProposal,
+  ResumeProposalOp,
+} from '@/lib/types'
 
 export const maxDuration = 60
 
@@ -31,6 +35,30 @@ function textFromMessage(message: UIMessage) {
     .trim()
 }
 
+/**
+ * Strips incomplete tool parts (e.g. from an aborted stream) so provider APIs
+ * never fail with orphaned tool calls on subsequent turns.
+ */
+function sanitizeMessagesForModel(messages: UIMessage[]): UIMessage[] {
+  const cleaned: UIMessage[] = []
+  for (const msg of messages) {
+    const validParts = msg.parts.filter((part) => {
+      if (part.type === 'text') return true
+      const candidate = part as { type?: string; state?: string }
+      if (typeof candidate.type === 'string' && candidate.type.startsWith('tool-')) {
+        return (
+          candidate.state === 'output-available' ||
+          candidate.state === 'output-error'
+        )
+      }
+      return true
+    })
+    if (validParts.length === 0) continue
+    cleaned.push({ ...msg, parts: validParts })
+  }
+  return cleaned
+}
+
 function summarizeOperations(operations: ResumeProposalOp[]): string {
   if (operations.length === 0) return '更新简历正文'
   const last = operations[operations.length - 1]
@@ -43,9 +71,14 @@ export async function POST(request: Request, ctx: Ctx) {
   if (error) return error
   const { id } = await ctx.params
 
-  let payload: { messages?: UIMessage[] }
+  let payload: {
+    messages?: UIMessage[]
+    trigger?: 'submit-message' | 'regenerate-message'
+    messageId?: string
+    replaceFromMessageId?: string
+  }
   try {
-    payload = (await request.json()) as { messages?: UIMessage[] }
+    payload = (await request.json()) as typeof payload
   } catch {
     return NextResponse.json({ error: '请求格式无效' }, { status: 400 })
   }
@@ -72,26 +105,21 @@ export async function POST(request: Request, ctx: Ctx) {
     return NextResponse.json({ error: '请先在个人中心配置模型' }, { status: 400 })
   }
 
-  const last = messages.at(-1)
-  if (last?.role === 'user') {
-    const content = textFromMessage(last)
-    if (content) {
-      await db.insert(resumeMessages).values({
-        id: crypto.randomUUID(),
-        resumeId: id,
-        role: 'user',
-        content,
-        createdAt: new Date(),
-      })
-    }
-  }
-
   let apiKey: string
   try {
     apiKey = decryptSecret(config.apiKeyEncrypted)
   } catch {
     return NextResponse.json({ error: '模型密钥无法解密，请重新保存配置' }, { status: 400 })
   }
+
+  const lastMessage = messages.at(-1)
+  const pendingUserMessage =
+    lastMessage?.role === 'user'
+      ? {
+          id: lastMessage.id || crypto.randomUUID(),
+          content: textFromMessage(lastMessage),
+        }
+      : null
 
   const openai = createOpenAI({
     apiKey,
@@ -107,6 +135,9 @@ export async function POST(request: Request, ctx: Ctx) {
     ? [...resume.pendingProposal.operations]
     : []
   const turnToolSummaries: string[] = []
+  const recordedToolParts: PersistedResumeToolPart[] = []
+  let streamedText = ''
+  let turnPersisted = false
   let writeChain = Promise.resolve()
 
   function enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
@@ -137,8 +168,9 @@ export async function POST(request: Request, ctx: Ctx) {
       }
     }
 
+    const proposalId = crypto.randomUUID()
     const proposal: ResumeProposal = {
-      id: crypto.randomUUID(),
+      id: proposalId,
       baseBody,
       proposedBody: workingBody,
       summary: summarizeOperations(operations),
@@ -161,14 +193,156 @@ export async function POST(request: Request, ctx: Ctx) {
       hunkCount: diff.hunks.length,
       addedLines: diff.addedCount,
       removedLines: diff.removedCount,
+      proposalId,
     }
   }
 
+  async function persistTurnMessages(finalText: string, aborted: boolean) {
+    if (turnPersisted) return
+    const trimmedText = finalText.trim()
+    if (aborted && !trimmedText && recordedToolParts.length === 0) {
+      // Aborted before any visible output or tool execution: leave DB clean
+      turnPersisted = true
+      return
+    }
+    turnPersisted = true
+
+    // Wait for any in-flight tool DB mutation to finish first
+    await writeChain
+
+    const now = new Date()
+
+    // 1. Truncate replaced / regenerated messages cleanly
+    if (payload.replaceFromMessageId) {
+      const [target] = await db
+        .select({ createdAt: resumeMessages.createdAt })
+        .from(resumeMessages)
+        .where(
+          and(
+            eq(resumeMessages.id, payload.replaceFromMessageId),
+            eq(resumeMessages.resumeId, id),
+          ),
+        )
+        .limit(1)
+      if (target) {
+        await db
+          .delete(resumeMessages)
+          .where(
+            and(
+              eq(resumeMessages.resumeId, id),
+              gte(resumeMessages.createdAt, target.createdAt),
+            ),
+          )
+      }
+    } else if (payload.trigger === 'regenerate-message') {
+      let truncated = false
+      if (payload.messageId) {
+        const [target] = await db
+          .select({ createdAt: resumeMessages.createdAt })
+          .from(resumeMessages)
+          .where(
+            and(
+              eq(resumeMessages.id, payload.messageId),
+              eq(resumeMessages.resumeId, id),
+            ),
+          )
+          .limit(1)
+        if (target) {
+          await db
+            .delete(resumeMessages)
+            .where(
+              and(
+                eq(resumeMessages.resumeId, id),
+                gte(resumeMessages.createdAt, target.createdAt),
+              ),
+            )
+          truncated = true
+        }
+      }
+      if (!truncated && pendingUserMessage) {
+        const [userRow] = await db
+          .select({ createdAt: resumeMessages.createdAt })
+          .from(resumeMessages)
+          .where(
+            and(
+              eq(resumeMessages.id, pendingUserMessage.id),
+              eq(resumeMessages.resumeId, id),
+            ),
+          )
+          .limit(1)
+        if (userRow) {
+          await db
+            .delete(resumeMessages)
+            .where(
+              and(
+                eq(resumeMessages.resumeId, id),
+                gt(resumeMessages.createdAt, userRow.createdAt),
+              ),
+            )
+          truncated = true
+        }
+      }
+      if (!truncated) {
+        const [latestRow] = await db
+          .select({ id: resumeMessages.id, role: resumeMessages.role })
+          .from(resumeMessages)
+          .where(eq(resumeMessages.resumeId, id))
+          .orderBy(desc(resumeMessages.createdAt))
+          .limit(1)
+        if (latestRow?.role === 'assistant') {
+          await db.delete(resumeMessages).where(eq(resumeMessages.id, latestRow.id))
+        }
+      }
+    }
+
+    // 2. Persist user message once (avoids duplicates on retry/regenerate)
+    if (pendingUserMessage?.content) {
+      const [existingUser] = await db
+        .select({ id: resumeMessages.id })
+        .from(resumeMessages)
+        .where(
+          and(
+            eq(resumeMessages.id, pendingUserMessage.id),
+            eq(resumeMessages.resumeId, id),
+          ),
+        )
+        .limit(1)
+      if (!existingUser) {
+        await db.insert(resumeMessages).values({
+          id: pendingUserMessage.id,
+          resumeId: id,
+          role: 'user',
+          content: pendingUserMessage.content,
+          parts: null,
+          createdAt: new Date(now.getTime() - 10),
+        })
+      }
+    }
+
+    // 3. Persist assistant message + structured tool cards
+    const fallback = aborted
+      ? '已中止本次生成。'
+      : turnToolSummaries.length > 0
+        ? `已提交变更提案（${turnToolSummaries[turnToolSummaries.length - 1]}），请在右侧查看变更对比并确认采纳。`
+        : '已完成本次回复。'
+
+    await db.insert(resumeMessages).values({
+      id: crypto.randomUUID(),
+      resumeId: id,
+      role: 'assistant',
+      content: trimmedText || fallback,
+      parts: recordedToolParts.length > 0 ? [...recordedToolParts] : null,
+      createdAt: now,
+    })
+  }
+
   try {
+    const sanitizedMessages = sanitizeMessagesForModel(messages)
     const result = streamText({
       model: openai(config.modelName),
       system: buildSystemPrompt(resume.body, resume.pendingProposal),
-      messages: await convertToModelMessages(messages),
+      messages: await convertToModelMessages(sanitizedMessages),
+      abortSignal: request.signal,
       tools: {
         replaceResumeSnippet: tool({
           description:
@@ -187,16 +361,33 @@ export async function POST(request: Request, ctx: Ctx) {
               .max(80)
               .describe('一句话总结本次局部微调要点'),
           }),
-          execute: ({ oldText, newText, summary }) =>
+          execute: ({ oldText, newText, summary }, { toolCallId }) =>
             enqueueMutation(async () => {
+              const cleanSummary = summary.trim() || '局部微调正文'
               const patched = replaceSnippetInMarkdown(workingBody, oldText, newText)
               if (!patched.ok) {
-                return { ok: false as const, error: patched.error }
+                const output = { ok: false as const, error: patched.error }
+                recordedToolParts.push({
+                  type: 'tool-replaceResumeSnippet',
+                  toolCallId,
+                  state: 'output-available',
+                  input: { summary: cleanSummary },
+                  output,
+                })
+                return output
               }
-              return persistProposal(patched.body, {
+              const output = await persistProposal(patched.body, {
                 tool: 'replaceResumeSnippet',
-                summary: summary.trim() || '局部微调正文',
+                summary: cleanSummary,
               })
+              recordedToolParts.push({
+                type: 'tool-replaceResumeSnippet',
+                toolCallId,
+                state: 'output-available',
+                input: { summary: cleanSummary },
+                output,
+              })
+              return output
             }),
         }),
         updateSection: tool({
@@ -215,18 +406,27 @@ export async function POST(request: Request, ctx: Ctx) {
               .max(80)
               .describe('一句话总结本次对该章节的修改要点'),
           }),
-          execute: ({ section, content, summary }) =>
+          execute: ({ section, content, summary }, { toolCallId }) =>
             enqueueMutation(async () => {
+              const cleanSummary = summary.trim() || `更新「${section}」`
               const nextBody = replaceSectionInMarkdown(
                 workingBody,
                 section as EditableSectionTarget,
                 content,
               )
-              return persistProposal(nextBody, {
+              const output = await persistProposal(nextBody, {
                 tool: 'updateSection',
                 target: section,
-                summary: summary.trim() || `更新「${section}」`,
+                summary: cleanSummary,
               })
+              recordedToolParts.push({
+                type: 'tool-updateSection',
+                toolCallId,
+                state: 'output-available',
+                input: { section, summary: cleanSummary },
+                output,
+              })
+              return output
             }),
         }),
         writeResumeBody: tool({
@@ -240,17 +440,25 @@ export async function POST(request: Request, ctx: Ctx) {
               .optional()
               .describe('一句话总结本次生成或重构的核心变化'),
           }),
-          execute: ({ markdown, summary }) =>
+          execute: ({ markdown, summary }, { toolCallId }) =>
             enqueueMutation(async () => {
               const label =
                 summary?.trim() ||
                 (baseBody.trim().length === 0
                   ? '首次生成完整简历初稿'
                   : '整体重构简历正文')
-              return persistProposal(markdown, {
+              const output = await persistProposal(markdown, {
                 tool: 'writeResumeBody',
                 summary: label,
               })
+              recordedToolParts.push({
+                type: 'tool-writeResumeBody',
+                toolCallId,
+                state: 'output-available',
+                input: { summary: label },
+                output,
+              })
+              return output
             }),
         }),
         updateResumeTitle: tool({
@@ -259,35 +467,48 @@ export async function POST(request: Request, ctx: Ctx) {
           inputSchema: z.object({
             title: z.string().min(1).max(60).describe('简洁清晰的简历标题'),
           }),
-          execute: ({ title }) =>
+          execute: ({ title }, { toolCallId }) =>
             enqueueMutation(async () => {
               const nextTitle = title.trim()
               if (!nextTitle) {
-                return { ok: false as const, error: '标题不能为空' }
+                const output = { ok: false as const, error: '标题不能为空' }
+                recordedToolParts.push({
+                  type: 'tool-updateResumeTitle',
+                  toolCallId,
+                  state: 'output-available',
+                  input: { title },
+                  output,
+                })
+                return output
               }
               await db
                 .update(resumes)
                 .set({ title: nextTitle, updatedAt: new Date() })
                 .where(eq(resumes.id, id))
               turnToolSummaries.push(`更新标题为「${nextTitle}」`)
-              return { ok: true as const, title: nextTitle }
+              const output = { ok: true as const, title: nextTitle }
+              recordedToolParts.push({
+                type: 'tool-updateResumeTitle',
+                toolCallId,
+                state: 'output-available',
+                input: { title: nextTitle },
+                output,
+              })
+              return output
             }),
         }),
       },
       stopWhen: stepCountIs(6),
+      onChunk: ({ chunk }) => {
+        if (chunk.type === 'text-delta') {
+          streamedText += chunk.text
+        }
+      },
+      onAbort: async () => {
+        await persistTurnMessages(streamedText, true)
+      },
       onFinish: async ({ text }) => {
-        const fallback =
-          turnToolSummaries.length > 0
-            ? `已提交变更提案（${turnToolSummaries[turnToolSummaries.length - 1]}），请在右侧查看变更对比并确认采纳。`
-            : '已完成本次回复。'
-        const content = text.trim() || fallback
-        await db.insert(resumeMessages).values({
-          id: crypto.randomUUID(),
-          resumeId: id,
-          role: 'assistant',
-          content,
-          createdAt: new Date(),
-        })
+        await persistTurnMessages(text || streamedText, false)
       },
     })
 

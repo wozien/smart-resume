@@ -22,6 +22,13 @@
       "when": 1797086091728,
       "tag": "0002_ordinary_omega_red",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797172791212,
+      "tag": "0003_purple_taskmaster",
+      "breakpoints": true
     }
   ]
 }

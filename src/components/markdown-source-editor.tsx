@@ -5,6 +5,7 @@ import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { tags } from '@lezer/highlight'
 import CodeMirror, {
   Compartment,
+  EditorState,
   EditorView,
   Prec,
   keymap,
@@ -203,11 +204,13 @@ export function isMacPlatform(): boolean {
 export function MarkdownSourceEditor({
   value,
   onChange,
+  readOnly = false,
   onQuoteToChat,
   onSelectionChange,
 }: {
   value: string
   onChange: (next: string) => void
+  readOnly?: boolean
   onQuoteToChat?: (quote: SelectedResumeQuote) => void
   onSelectionChange?: (quote: SelectedResumeQuote | null) => void
 }) {
@@ -293,6 +296,8 @@ export function MarkdownSourceEditor({
   const extensions = useMemo(() => {
     const list = [
       interactiveCompartment.of([]),
+      EditorState.readOnly.of(readOnly),
+      EditorView.editable.of(!readOnly),
       markdown(),
       buildEditorTheme({
         isDark,
@@ -309,6 +314,7 @@ export function MarkdownSourceEditor({
     return list
   }, [
     interactiveCompartment,
+    readOnly,
     isDark,
     accentColor,
     appearance.editorFontSize,

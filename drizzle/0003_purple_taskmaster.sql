@@ -1,0 +1,1 @@
+ALTER TABLE "resume_messages" ADD COLUMN "parts" jsonb;

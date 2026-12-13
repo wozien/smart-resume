@@ -33,6 +33,7 @@ import { takePendingPrompt } from '@/lib/pending-prompt'
 import type {
   ModelConfigPublic,
   ResumeDetail,
+  ResumeMessageMetadata,
   ResumeProposal,
   SelectedResumeQuote,
 } from '@/lib/types'
@@ -69,11 +70,18 @@ function clampRightPaneWidth(next: number, containerWidth: number) {
 }
 
 function toUiMessages(detail: ResumeDetail): UIMessage[] {
-  return detail.messages.map((message) => ({
-    id: message.id,
-    role: message.role,
-    parts: [{ type: 'text' as const, text: message.content }],
-  }))
+  return detail.messages.map((message) => {
+    const metadata: ResumeMessageMetadata | undefined =
+      message.toolParts && message.toolParts.length > 0
+        ? { toolParts: message.toolParts }
+        : undefined
+    return {
+      id: message.id,
+      role: message.role,
+      parts: [{ type: 'text' as const, text: message.content }],
+      metadata,
+    }
+  })
 }
 
 const BODY_PROPOSAL_TOOLS = new Set<string>([
@@ -261,6 +269,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
   )
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const unsavedBodyRef = useRef<string | null>(null)
+  const localBodyVersionRef = useRef(0)
   const lastProposalIdRef = useRef<string | null>(
     detail.pendingProposal?.id ?? null,
   )
@@ -300,6 +309,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
   }, [id, queryClient])
 
   function handleBodyChange(nextBody: string) {
+    localBodyVersionRef.current += 1
     setBody(nextBody)
     unsavedBodyRef.current = nextBody
     setSaveStatus('saving')
@@ -326,6 +336,41 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     }, 600)
   }
 
+  const syncResumeFromServer = useCallback(() => {
+    const capturedVersion = localBodyVersionRef.current
+    void queryClient
+      .fetchQuery({
+        queryKey: ['resume', id],
+        queryFn: () => api<ResumeDetail>(`/api/resumes/${id}`),
+      })
+      .then((fresh) => {
+        // Guard against clobbering concurrent local manual edits
+        if (
+          unsavedBodyRef.current === null &&
+          localBodyVersionRef.current === capturedVersion
+        ) {
+          setBody(fresh.body)
+        }
+        setTitle(fresh.title)
+        setTemplateId(fresh.lastTemplateId)
+        setRevisionCount(fresh.revisionCount)
+        setPendingProposal(fresh.pendingProposal)
+
+        const nextProposalId = fresh.pendingProposal?.id ?? null
+        if (nextProposalId && nextProposalId !== lastProposalIdRef.current) {
+          lastProposalIdRef.current = nextProposalId
+          setRightPaneOpen(true)
+          setArtifactMode('diff')
+        } else {
+          lastProposalIdRef.current = nextProposalId
+        }
+      })
+      .catch(() => {
+        void queryClient.invalidateQueries({ queryKey: ['resume', id] })
+      })
+    void queryClient.invalidateQueries({ queryKey: ['resumes'] })
+  }, [id, queryClient])
+
   const transport = useMemo(
     () => new DefaultChatTransport({ api: `/api/resumes/${id}/messages` }),
     [id],
@@ -336,33 +381,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     messages: toUiMessages(detail),
     transport,
     onFinish: () => {
-      void queryClient
-        .fetchQuery({
-          queryKey: ['resume', id],
-          queryFn: () => api<ResumeDetail>(`/api/resumes/${id}`),
-        })
-        .then((fresh) => {
-          if (unsavedBodyRef.current === null) {
-            setBody(fresh.body)
-          }
-          setTitle(fresh.title)
-          setTemplateId(fresh.lastTemplateId)
-          setRevisionCount(fresh.revisionCount)
-          setPendingProposal(fresh.pendingProposal)
-
-          const nextProposalId = fresh.pendingProposal?.id ?? null
-          if (nextProposalId && nextProposalId !== lastProposalIdRef.current) {
-            lastProposalIdRef.current = nextProposalId
-            setRightPaneOpen(true)
-            setArtifactMode('diff')
-          } else {
-            lastProposalIdRef.current = nextProposalId
-          }
-        })
-        .catch(() => {
-          void queryClient.invalidateQueries({ queryKey: ['resume', id] })
-        })
-      void queryClient.invalidateQueries({ queryKey: ['resumes'] })
+      syncResumeFromServer()
     },
     onError: (err) => toast.error(err.message),
   })
@@ -377,8 +396,58 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
   }, [id, sendMessage])
 
   async function handleSendChatMessage(text: string) {
+    chat.clearError()
     await flushPendingBodySave()
     void chat.sendMessage({ text })
+  }
+
+  function handleStopChat() {
+    chat.stop()
+    toast.info('已停止生成')
+    // Sync any completed proposal or partial persisted message after abort settles
+    setTimeout(() => {
+      syncResumeFromServer()
+    }, 350)
+  }
+
+  async function handleRegenerateMessage(messageId?: string) {
+    chat.clearError()
+    await flushPendingBodySave()
+    void chat.regenerate(messageId ? { messageId } : undefined)
+  }
+
+  async function handleEditAndResendMessage(
+    messageId: string,
+    nextText: string,
+  ) {
+    const targetIndex = chat.messages.findIndex((msg) => msg.id === messageId)
+    if (targetIndex === -1) return
+    chat.clearError()
+    await flushPendingBodySave()
+    chat.setMessages(chat.messages.slice(0, targetIndex))
+    void chat.sendMessage(
+      { text: nextText },
+      { body: { replaceFromMessageId: messageId } },
+    )
+  }
+
+  async function handleRegenerateProposalOnLatest() {
+    if (resolveProposal.isPending) return
+    await flushPendingBodySave()
+    try {
+      await api(`/api/resumes/${id}/proposal`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'reject' }),
+      })
+      setPendingProposal(null)
+      lastProposalIdRef.current = null
+      if (chat.messages.length > 0) {
+        chat.clearError()
+        void chat.regenerate()
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '重置提案失败')
+    }
   }
 
   const resolveProposal = useMutation({
@@ -489,7 +558,8 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
 
   const configured = modelConfig.data?.configured === true
   const emptyBody = body.trim().length === 0
-  const aiSyncing = hasRunningResumeTool(chat.messages)
+  const chatBusy = chat.status === 'submitted' || chat.status === 'streaming'
+  const aiSyncing = chatBusy && hasRunningResumeTool(chat.messages)
 
   function handleInspectPreview() {
     setRightPaneOpen(true)
@@ -594,12 +664,19 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             configLoading={modelConfig.isLoading}
             messages={chat.messages}
             status={chat.status}
+            chatError={chat.error}
+            onClearError={() => chat.clearError()}
             onSendMessage={(text) => void handleSendChatMessage(text)}
+            onStop={handleStopChat}
+            onRegenerate={(messageId) => void handleRegenerateMessage(messageId)}
+            onEditMessage={(messageId, nextText) =>
+              void handleEditAndResendMessage(messageId, nextText)
+            }
             rightPaneOpen={rightPaneOpen}
             onToggleRightPane={() => setRightPaneOpen((open) => !open)}
             mobileTab={mobileTab}
             onMobileTabChange={setMobileTab}
-            hasPendingProposal={pendingProposal !== null}
+            activeProposalId={pendingProposal?.id ?? null}
             onInspectDiff={handleInspectDiff}
             onInspectPreview={handleInspectPreview}
             quotedSelections={quotedSelections}
@@ -706,6 +783,11 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onRejectProposal={() =>
               resolveProposal.mutate({ action: 'reject' })
             }
+            onRegenerateProposalOnLatest={
+              chat.messages.length > 0 && configured
+                ? () => void handleRegenerateProposalOnLatest()
+                : undefined
+            }
             revisionCount={revisionCount}
             onOpenRevisions={() => {
               void flushPendingBodySave()
@@ -715,6 +797,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onExport={(format) => void exportFile(format)}
             saveStatus={saveStatus}
             aiSyncing={aiSyncing}
+            onStopAi={handleStopChat}
             onQuoteSelection={handleQuoteSelection}
           />
         </div>

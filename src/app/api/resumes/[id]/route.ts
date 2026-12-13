@@ -56,6 +56,7 @@ export async function GET(_request: Request, ctx: Ctx) {
         id: message.id,
         role: message.role as 'user' | 'assistant',
         content: message.content,
+        toolParts: message.parts ?? null,
         createdAt: message.createdAt.toISOString(),
       })),
   }

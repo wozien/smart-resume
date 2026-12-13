@@ -9,6 +9,7 @@ import {
   Eye,
   GitCompareArrows,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   X,
@@ -323,6 +324,7 @@ export function ResumeProposalReview({
   resolving,
   onAccept,
   onReject,
+  onRegenerateOnLatest,
 }: {
   proposal: ResumeProposal
   currentBody: string
@@ -334,6 +336,7 @@ export function ResumeProposalReview({
     totalCount: number
   }) => void
   onReject: () => void
+  onRegenerateOnLatest?: () => void
 }) {
   const diff = useMemo(
     () => computeResumeDiff(proposal.baseBody, proposal.proposedBody),
@@ -481,11 +484,26 @@ export function ResumeProposalReview({
 
         {/* 手改冲突提示 */}
         {isStale ? (
-          <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-[#F79009]/35 bg-[#FFFAEB] px-3 py-2 text-[12px] text-[#B54708] dark:border-[#9A3412] dark:bg-[#431407]/50 dark:text-[#FDBA74]">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-            <span>
-              提示：你在提案生成后手动修改过正文。接受此提案将以本次对比结果覆盖正文（系统会自动把当前正文备份到修订历史）。
-            </span>
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F79009]/35 bg-[#FFFAEB] px-3 py-2 text-[12px] text-[#B54708] dark:border-[#9A3412] dark:bg-[#431407]/50 dark:text-[#FDBA74]">
+            <div className="flex min-w-0 flex-1 items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                检测到你在提案生成后手动修改过正文。若继续采纳，系统会自动先将当前手改正文备份到修订历史；也可以直接基于最新正文重新生成提案。
+              </span>
+            </div>
+            {onRegenerateOnLatest ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={resolving}
+                onClick={onRegenerateOnLatest}
+                className="h-7 shrink-0 gap-1 rounded-lg border-[#F79009]/40 bg-white px-2.5 text-[11.5px] font-semibold text-[#B54708] hover:bg-[#FEF0C7] dark:bg-[#161926] dark:text-[#FDBA74]"
+              >
+                <RefreshCw className="size-3" />
+                基于最新正文重生成
+              </Button>
+            ) : null}
           </div>
         ) : null}
 

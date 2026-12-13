@@ -4,7 +4,9 @@ import type { ChatStatus, UIMessage } from 'ai'
 import {
   AlertCircle,
   ArrowUp,
+  Check,
   CheckCircle2,
+  Copy,
   Eye,
   FileCheck2,
   GitCompareArrows,
@@ -13,7 +15,10 @@ import {
   MessageSquareQuote,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
+  RefreshCw,
   Sparkles,
+  Square,
   Tag,
   Wand2,
   X,
@@ -28,7 +33,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import type { SelectedResumeQuote } from '@/lib/types'
+import type {
+  PersistedResumeToolPart,
+  ResumeMessageMetadata,
+  SelectedResumeQuote,
+} from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const CREATE_SUGGESTIONS = [
@@ -86,6 +95,7 @@ type ParsedUserQuote = {
 
 function parseUserMessageQuotes(raw: string): {
   quotes: ParsedUserQuote[]
+  quotePrefix: string
   body: string
 } {
   const pattern =
@@ -98,38 +108,221 @@ function parseUserMessageQuotes(raw: string): {
     quotes.push({ header: match[1], snippet: match[2] })
     rest = rest.slice(match[0].length)
   }
-  return { quotes, body: rest.trim() }
+  const quotePrefix = raw.slice(0, raw.length - rest.length)
+  return { quotes, quotePrefix, body: rest.trim() }
 }
 
-function UserMessageBubble({ text }: { text: string }) {
-  const { quotes, body } = parseUserMessageQuotes(text)
-  if (quotes.length === 0) {
+function UserMessageBubble({
+  text,
+  canAct,
+  onEditSubmit,
+}: {
+  text: string
+  canAct: boolean
+  onEditSubmit: (nextFullText: string) => void
+}) {
+  const { quotes, quotePrefix, body } = parseUserMessageQuotes(text)
+  const [editing, setEditing] = useState(false)
+  const [editDraft, setEditDraft] = useState(body || text)
+  const [copied, setCopied] = useState(false)
+
+  function startEdit() {
+    setEditDraft(quotes.length > 0 ? body : text)
+    setEditing(true)
+  }
+
+  function submitEdit() {
+    const trimmed = editDraft.trim()
+    if (!trimmed) return
+    const nextFullText =
+      quotes.length > 0 ? `${quotePrefix}${trimmed}` : trimmed
+    setEditing(false)
+    onEditSubmit(nextFullText)
+  }
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(quotes.length > 0 ? body || text : text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
+  if (editing) {
     return (
-      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-white shadow-xs">
-        {text}
+      <div className="w-full max-w-[88%] rounded-2xl border border-[#5A6ACF]/45 bg-white p-3 shadow-sm dark:border-[#6366F1]/50 dark:bg-[#161926]">
+        {quotes.length > 0 ? (
+          <div className="mb-2 space-y-1">
+            {quotes.map((quote, index) => (
+              <div
+                key={`${quote.header}-${index}`}
+                className="rounded-lg border border-[#E7E9F3] bg-[#FAFBFF] px-2.5 py-1 text-[11.5px] text-[#565A78] dark:border-[#23283B] dark:bg-[#121521]"
+              >
+                <span className="font-semibold text-[#5A6ACF]">
+                  {quote.header}
+                </span>
+                <p className="mt-0.5 line-clamp-2 font-mono text-[11px]">
+                  {quote.snippet}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        <textarea
+          rows={3}
+          value={editDraft}
+          onChange={(event) => setEditDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (
+              event.key === 'Enter' &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault()
+              submitEdit()
+            } else if (event.key === 'Escape') {
+              setEditing(false)
+            }
+          }}
+          autoFocus
+          className="w-full resize-none rounded-xl border border-[#E7E9F3] bg-[#FAFBFF] px-3 py-2 text-[13.5px] leading-relaxed text-[#14152B] outline-none focus:border-[#5A6ACF] dark:border-[#23283B] dark:bg-[#0F111A] dark:text-[#F1F5F9]"
+        />
+        <div className="mt-2 flex items-center justify-end gap-1.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setEditing(false)}
+            className="h-7 rounded-lg px-2.5 text-[12px]"
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!editDraft.trim()}
+            onClick={submitEdit}
+            className="h-7 rounded-lg bg-[#5A6ACF] px-3 text-[12px] text-white hover:bg-[#4f5dbb]"
+          >
+            保存并重发
+          </Button>
+        </div>
       </div>
     )
   }
 
   return (
-    <div className="max-w-[85%] space-y-2 rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-xs">
-      <div className="space-y-1.5">
-        {quotes.map((quote, index) => (
-          <div
-            key={`${quote.header}-${index}`}
-            className="rounded-xl border border-white/20 bg-white/12 px-2.5 py-1.5 text-[12px]"
-          >
-            <div className="mb-0.5 flex items-center gap-1 font-medium text-white/85">
-              <MessageSquareQuote className="size-3 shrink-0" />
-              <span>{quote.header}</span>
-            </div>
-            <p className="line-clamp-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
-              {quote.snippet}
-            </p>
+    <div className="group flex max-w-[85%] flex-col items-end">
+      {quotes.length === 0 ? (
+        <div className="rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-white shadow-xs">
+          {text}
+        </div>
+      ) : (
+        <div className="space-y-2 rounded-2xl rounded-br-sm bg-[#5A6ACF] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-xs">
+          <div className="space-y-1.5">
+            {quotes.map((quote, index) => (
+              <div
+                key={`${quote.header}-${index}`}
+                className="rounded-xl border border-white/20 bg-white/12 px-2.5 py-1.5 text-[12px]"
+              >
+                <div className="mb-0.5 flex items-center gap-1 font-medium text-white/85">
+                  <MessageSquareQuote className="size-3 shrink-0" />
+                  <span>{quote.header}</span>
+                </div>
+                <p className="line-clamp-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
+                  {quote.snippet}
+                </p>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      {body ? <div className="whitespace-pre-wrap">{body}</div> : null}
+          {body ? <div className="whitespace-pre-wrap">{body}</div> : null}
+        </div>
+      )}
+
+      {canAct ? (
+        <div className="mt-1 flex items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#14152B] dark:hover:bg-[#1E2436]"
+          >
+            {copied ? (
+              <>
+                <Check className="size-3 text-[#12B76A]" />
+                已复制
+              </>
+            ) : (
+              <>
+                <Copy className="size-3" />
+                复制
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={startEdit}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#5A6ACF] dark:hover:bg-[#1E2436]"
+          >
+            <Pencil className="size-3" />
+            编辑重发
+          </button>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function AssistantMessageActions({
+  text,
+  onRegenerate,
+}: {
+  text: string
+  onRegenerate: () => void
+}) {
+  const [copied, setCopied] = useState(false)
+
+  async function handleCopy() {
+    if (!text.trim()) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // clipboard unavailable
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-1 pt-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+      {text.trim() ? (
+        <button
+          type="button"
+          onClick={() => void handleCopy()}
+          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#14152B] dark:hover:bg-[#1E2436]"
+        >
+          {copied ? (
+            <>
+              <Check className="size-3 text-[#12B76A]" />
+              已复制
+            </>
+          ) : (
+            <>
+              <Copy className="size-3" />
+              复制
+            </>
+          )}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        onClick={onRegenerate}
+        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#5A6ACF] dark:hover:bg-[#1E2436]"
+      >
+        <RefreshCw className="size-3" />
+        重新生成
+      </button>
     </div>
   )
 }
@@ -174,7 +367,10 @@ type ResumeToolPart = {
     unchanged?: boolean
     summary?: string
     hunkCount?: number
+    addedLines?: number
+    removedLines?: number
     title?: string
+    proposalId?: string
   }
   errorText?: string
 }
@@ -206,6 +402,20 @@ function extractResumeToolParts(message: UIMessage): ResumeToolPart[] {
       })
     }
   }
+  if (result.length > 0) return result
+
+  // Fallback to persisted tool card metadata after page reload
+  const metadata = message.metadata as ResumeMessageMetadata | undefined
+  if (Array.isArray(metadata?.toolParts) && metadata.toolParts.length > 0) {
+    return metadata.toolParts.map((part: PersistedResumeToolPart) => ({
+      type: part.type,
+      toolCallId: part.toolCallId,
+      state: part.state,
+      input: part.input,
+      output: part.output,
+    }))
+  }
+
   return result
 }
 
@@ -264,17 +474,21 @@ function doneLabelForTool(part: ResumeToolPart): string {
 
 function ResumeToolCard({
   part,
-  hasPendingProposal,
+  isStreaming,
+  activeProposalId,
   onInspectDiff,
   onInspectPreview,
 }: {
   part: ResumeToolPart
-  hasPendingProposal: boolean
+  isStreaming: boolean
+  activeProposalId: string | null
   onInspectDiff: () => void
   onInspectPreview: () => void
 }) {
-  const isRunning =
+  const isPendingState =
     part.state === 'input-streaming' || part.state === 'input-available'
+  const isRunning = isPendingState && isStreaming
+  const isAbortedMidTool = isPendingState && !isStreaming
   const isToolFailure =
     part.state === 'output-error' || part.output?.ok === false
   const charCount =
@@ -282,6 +496,24 @@ function ResumeToolCard({
     part.input?.content?.length ??
     part.input?.newText?.length ??
     0
+
+  const isActiveProposal =
+    activeProposalId !== null &&
+    (!part.output?.proposalId || part.output.proposalId === activeProposalId)
+
+  const hasDiffStats =
+    typeof part.output?.addedLines === 'number' &&
+    typeof part.output?.removedLines === 'number' &&
+    !part.output?.unchanged
+
+  if (isAbortedMidTool) {
+    return (
+      <div className="flex items-center gap-2 rounded-xl border border-[#E7E9F3] bg-[#FAFBFF] px-3.5 py-2.5 text-[12.5px] text-[#565A78] dark:border-[#23283B] dark:bg-[#121521] dark:text-[#94A3B8]">
+        <Square className="size-3 shrink-0 fill-current text-[#8C8FA8]" />
+        <span>已中止本次修改提案（未应用变更）</span>
+      </div>
+    )
+  }
 
   if (isToolFailure) {
     const reason = part.errorText ?? part.output?.error ?? '请重试'
@@ -325,22 +557,47 @@ function ResumeToolCard({
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#5A6ACF]/30 bg-[#EEF0FF]/65 px-3.5 py-2.5 text-[13px] dark:border-[#6366F1]/35 dark:bg-[#1E2436]">
+    <div
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-[13px]',
+        isActiveProposal
+          ? 'border-[#5A6ACF]/35 bg-[#EEF0FF]/65 dark:border-[#6366F1]/40 dark:bg-[#1E2436]'
+          : 'border-[#E7E9F3] bg-white dark:border-[#23283B] dark:bg-[#161926]',
+      )}
+    >
       <div className="flex min-w-0 flex-1 items-center gap-2 text-[#14152B] dark:text-[#F1F5F9]">
-        {hasPendingProposal ? (
+        {isActiveProposal ? (
           <GitCompareArrows className="size-4 shrink-0 text-[#5A6ACF]" />
         ) : (
           <CheckCircle2 className="size-4 shrink-0 text-[#12B76A]" />
         )}
-        <span className="truncate font-semibold">{doneLabelForTool(part)}</span>
+        <div className="min-w-0 flex-1">
+          <span className="block truncate font-semibold">
+            {doneLabelForTool(part)}
+          </span>
+          {hasDiffStats ? (
+            <span className="mt-0.5 block font-mono text-[11px] text-[#8C8FA8]">
+              <span className="text-[#027A48] dark:text-[#86EFAC]">
+                +{part.output?.addedLines}
+              </span>{' '}
+              /{' '}
+              <span className="text-[#B42318] dark:text-[#FCA5A5]">
+                -{part.output?.removedLines}
+              </span>
+              {typeof part.output?.hunkCount === 'number'
+                ? ` · ${part.output.hunkCount} 处变更`
+                : ''}
+            </span>
+          ) : null}
+        </div>
       </div>
       {!part.output?.unchanged ? (
         <button
           type="button"
-          onClick={hasPendingProposal ? onInspectDiff : onInspectPreview}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#5A6ACF] shadow-2xs ring-1 ring-[#E7E9F3] transition-colors hover:bg-[#EEF0FF]"
+          onClick={isActiveProposal ? onInspectDiff : onInspectPreview}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[12px] font-semibold text-[#5A6ACF] shadow-2xs ring-1 ring-[#E7E9F3] transition-colors hover:bg-[#EEF0FF] dark:bg-[#121521] dark:ring-[#23283B]"
         >
-          {hasPendingProposal ? (
+          {isActiveProposal ? (
             <>
               <GitCompareArrows className="size-3.5" />
               查看 Diff 确认
@@ -366,12 +623,17 @@ export function AgentChatPane({
   configLoading,
   messages,
   status,
+  chatError,
+  onClearError,
   onSendMessage,
+  onStop,
+  onRegenerate,
+  onEditMessage,
   rightPaneOpen,
   onToggleRightPane,
   mobileTab,
   onMobileTabChange,
-  hasPendingProposal,
+  activeProposalId,
   onInspectDiff,
   onInspectPreview,
   quotedSelections,
@@ -387,12 +649,17 @@ export function AgentChatPane({
   configLoading: boolean
   messages: UIMessage[]
   status: ChatStatus
+  chatError: Error | undefined
+  onClearError: () => void
   onSendMessage: (text: string) => void
+  onStop: () => void
+  onRegenerate: (messageId?: string) => void
+  onEditMessage: (messageId: string, nextText: string) => void
   rightPaneOpen: boolean
   onToggleRightPane: () => void
   mobileTab: 'chat' | 'artifact'
   onMobileTabChange: (tab: 'chat' | 'artifact') => void
-  hasPendingProposal: boolean
+  activeProposalId: string | null
   onInspectDiff: () => void
   onInspectPreview: () => void
   quotedSelections: SelectedResumeQuote[]
@@ -599,25 +866,38 @@ export function AgentChatPane({
                 const text = extractMessageText(message)
                 return (
                   <div key={message.id} className="flex justify-end">
-                    <UserMessageBubble text={text} />
+                    <UserMessageBubble
+                      text={text}
+                      canAct={configured && !busy}
+                      onEditSubmit={(nextText) =>
+                        onEditMessage(message.id, nextText)
+                      }
+                    />
                   </div>
                 )
               }
 
               const text = extractMessageText(message)
               const toolParts = extractResumeToolParts(message)
+              const isActiveTurn = isLast && busy
               const showEmptyThinking =
-                !text.trim() && toolParts.length === 0 && isLast && busy
+                !text.trim() && toolParts.length === 0 && isActiveTurn
+              const showStoppedPlaceholder =
+                !text.trim() && toolParts.length === 0 && !isActiveTurn
 
               return (
-                <div key={message.id} className="flex items-start gap-3">
+                <div
+                  key={message.id}
+                  className="group flex items-start gap-3"
+                >
                   <BrandMark size="xs" className="mt-0.5 shadow-2xs" />
-                  <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="min-w-0 flex-1 space-y-2">
                     {toolParts.map((part) => (
                       <ResumeToolCard
                         key={part.toolCallId}
                         part={part}
-                        hasPendingProposal={hasPendingProposal}
+                        isStreaming={isActiveTurn}
+                        activeProposalId={activeProposalId}
                         onInspectDiff={onInspectDiff}
                         onInspectPreview={onInspectPreview}
                       />
@@ -625,6 +905,23 @@ export function AgentChatPane({
 
                     {showEmptyThinking ? (
                       <ThinkingIndicator />
+                    ) : showStoppedPlaceholder ? (
+                      <div className="inline-flex flex-wrap items-center gap-2.5 rounded-2xl rounded-tl-sm border border-[#E7E9F3] bg-white px-4 py-2.5 text-[13px] text-[#565A78] shadow-[0_1px_3px_rgba(20,21,43,.03)] dark:border-[#23283B] dark:bg-[#161926] dark:text-[#94A3B8]">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Square className="size-2.5 fill-current text-[#8C8FA8]" />
+                          已停止本次生成
+                        </span>
+                        {configured && !busy ? (
+                          <button
+                            type="button"
+                            onClick={() => onRegenerate(message.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#EEF0FF] px-2.5 py-0.5 text-[12px] font-semibold text-[#5A6ACF] transition-colors hover:bg-[#5A6ACF] hover:text-white dark:bg-[#1E2436] dark:text-[#A5B4FC]"
+                          >
+                            <RefreshCw className="size-3" />
+                            重新生成
+                          </button>
+                        ) : null}
+                      </div>
                     ) : text.trim() ? (
                       <div className="rounded-2xl rounded-tl-sm border border-[#E7E9F3] bg-white px-4 py-3 text-[14px] leading-relaxed text-[#14152B] shadow-[0_1px_3px_rgba(20,21,43,.03)]">
                         <div className="agent-chat-md">
@@ -643,6 +940,13 @@ export function AgentChatPane({
                         ) : null}
                       </div>
                     ) : null}
+
+                    {configured && !busy && (text.trim() || toolParts.length > 0) ? (
+                      <AssistantMessageActions
+                        text={text}
+                        onRegenerate={() => onRegenerate(message.id)}
+                      />
+                    ) : null}
                   </div>
                 </div>
               )
@@ -653,6 +957,51 @@ export function AgentChatPane({
             <div className="flex items-start gap-3">
               <BrandMark size="xs" className="mt-0.5 shadow-2xs" />
               <ThinkingIndicator />
+            </div>
+          ) : null}
+
+          {!busy && (chatError || status === 'error') ? (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#F04438]/35 bg-[#FEF3F2] px-4 py-3 text-[13px] text-[#B42318] dark:border-[#7F1D1D] dark:bg-[#450A0A]/50 dark:text-[#FCA5A5]">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <AlertCircle className="size-4 shrink-0" />
+                <span className="break-words">
+                  {chatError?.message || '本次生成失败，请检查模型配置或网络后重试'}
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => onRegenerate()}
+                  className="h-7 gap-1 rounded-lg bg-[#B42318] px-2.5 text-[12px] text-white hover:bg-[#912018]"
+                >
+                  <RefreshCw className="size-3" />
+                  重试
+                </Button>
+                <button
+                  type="button"
+                  onClick={onClearError}
+                  aria-label="关闭错误提示"
+                  className="flex size-7 items-center justify-center rounded-lg text-[#B42318]/75 transition-colors hover:bg-[#F04438]/10 hover:text-[#B42318]"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            </div>
+          ) : !busy &&
+            configured &&
+            messages.length > 0 &&
+            lastMessage?.role === 'user' ? (
+            <div className="flex items-center justify-end gap-2 text-[12px] text-[#8C8FA8]">
+              <span>这条消息尚未收到回复</span>
+              <button
+                type="button"
+                onClick={() => onRegenerate()}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E7E9F3] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#5A6ACF] transition-colors hover:border-[#5A6ACF]/40 hover:bg-[#EEF0FF]"
+              >
+                <RefreshCw className="size-3" />
+                重新生成
+              </button>
             </div>
           ) : null}
 
@@ -786,25 +1135,32 @@ export function AgentChatPane({
                 </span>
               </div>
 
-              <button
-                type="submit"
-                disabled={!configured || busy || !draft.trim()}
-                aria-label={busy ? '生成中' : '发送消息'}
-                className={cn(
-                  'flex size-8 shrink-0 items-center justify-center rounded-full transition-all',
-                  configured && draft.trim() && !busy
-                    ? 'bg-[#5A6ACF] text-white shadow-xs hover:bg-[#4f5dbb]'
-                    : busy
-                      ? 'bg-[#EEF0FF] text-[#5A6ACF]'
+              {busy ? (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  aria-label="停止生成"
+                  title="停止生成"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#F04438]/35 bg-[#FEF3F2] px-3 text-[12px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] dark:border-[#7F1D1D] dark:bg-[#450A0A] dark:text-[#FCA5A5]"
+                >
+                  <Square className="size-3 fill-current" />
+                  <span>停止</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!configured || !draft.trim()}
+                  aria-label="发送消息"
+                  className={cn(
+                    'flex size-8 shrink-0 items-center justify-center rounded-full transition-all',
+                    configured && draft.trim()
+                      ? 'bg-[#5A6ACF] text-white shadow-xs hover:bg-[#4f5dbb]'
                       : 'bg-[#EEF0F5] text-[#8C8FA8]',
-                )}
-              >
-                {busy ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
+                  )}
+                >
                   <ArrowUp className="size-4" />
-                )}
-              </button>
+                </button>
+              )}
             </div>
           </div>
         </form>
