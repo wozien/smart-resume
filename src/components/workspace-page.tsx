@@ -30,7 +30,13 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
 import type { TemplateId } from '@/lib/constants'
 import { takePendingPrompt } from '@/lib/pending-prompt'
+import {
+  composeMessageWithQuotes,
+  extractStreamingDraftPreview,
+  type SectionCopilotAction,
+} from '@/lib/resume-copilot'
 import { EMPTY_OVERVIEW, summarizeOverview } from '@/lib/resume-overview'
+import { findSectionLocation } from '@/lib/resume-sections'
 import type {
   ModelConfigPublic,
   ResumeDetail,
@@ -256,6 +262,10 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     SelectedResumeQuote[]
   >([])
   const [chatFocusSignal, setChatFocusSignal] = useState(0)
+  const [chatPrefill, setChatPrefill] = useState<{
+    id: number
+    text: string
+  } | null>(null)
   const [templateId, setTemplateId] = useState<TemplateId>(detail.lastTemplateId)
   const [artifactMode, setArtifactMode] = useState<ArtifactMode>(initialMode)
   const [rightPaneOpen, setRightPaneOpen] = useState(true)
@@ -575,6 +585,23 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
   const emptyBody = body.trim().length === 0
   const chatBusy = chat.status === 'submitted' || chat.status === 'streaming'
   const aiSyncing = chatBusy && hasRunningResumeTool(chat.messages)
+  const streamingDraft = useMemo(() => {
+    if (!chatBusy) return null
+    const base = pendingProposal ? pendingProposal.proposedBody : body
+    return extractStreamingDraftPreview(chat.messages, base)
+  }, [chatBusy, chat.messages, pendingProposal, body])
+
+  const wasStreamingDraftRef = useRef(false)
+  useEffect(() => {
+    const isNowStreaming = streamingDraft !== null
+    if (isNowStreaming && !wasStreamingDraftRef.current) {
+      setRightPaneOpen(true)
+      setArtifactMode((prev) =>
+        prev === 'source' && !emptyBody ? prev : 'preview',
+      )
+    }
+    wasStreamingDraftRef.current = isNowStreaming
+  }, [streamingDraft, emptyBody])
 
   function handleInspectPreview() {
     setRightPaneOpen(true)
@@ -607,6 +634,73 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
         : `L${quote.startLine}-${quote.endLine}`
     toast.success(`已引用「${quote.section}」${lineLabel} 到 AI 对话框`)
   }, [])
+
+  function handleInlineAskAction(
+    quote: SelectedResumeQuote,
+    instruction: string,
+  ) {
+    if (!configured) {
+      toast.warning('请先在设置中配置模型密钥')
+      return
+    }
+    if (chatBusy) {
+      toast.info('AI 正在回复中，请稍候或先停止当前生成')
+      return
+    }
+    const composed = composeMessageWithQuotes([quote], instruction)
+    setMobileTab('chat')
+    void handleSendChatMessage(composed)
+  }
+
+  function handleSectionAction(
+    sectionTitle: string,
+    action: SectionCopilotAction,
+  ) {
+    if (!configured) {
+      toast.warning('请先在设置中配置模型密钥')
+      return
+    }
+    if (chatBusy) {
+      toast.info('AI 正在回复中，请稍候或先停止当前生成')
+      return
+    }
+    const location = findSectionLocation(body, sectionTitle)
+    if (!location) {
+      toast.error(`未在当前正文中找到「${sectionTitle}」章节`)
+      return
+    }
+
+    const quote: SelectedResumeQuote = {
+      id: `section-${sectionTitle}-${location.startLine}-${location.endLine}-${crypto.randomUUID().slice(0, 6)}`,
+      section: sectionTitle,
+      startLine: location.startLine,
+      endLine: location.endLine,
+      text: location.content || location.fullBlock,
+    }
+    const instruction = action.buildInstruction(sectionTitle)
+
+    if (action.mode === 'prefill') {
+      setQuotedSelections((prev) => {
+        const exists = prev.some(
+          (item) =>
+            item.section === quote.section &&
+            item.startLine === quote.startLine &&
+            item.endLine === quote.endLine,
+        )
+        if (exists) return prev
+        return [...prev.slice(-4), quote]
+      })
+      setChatPrefill({ id: Date.now(), text: instruction })
+      setMobileTab('chat')
+      setChatFocusSignal((count) => count + 1)
+      toast.info(`已附带「${sectionTitle}」上下文，粘贴目标岗位 JD 后发送即可`)
+      return
+    }
+
+    const composed = composeMessageWithQuotes([quote], instruction)
+    setMobileTab('chat')
+    void handleSendChatMessage(composed)
+  }
 
   const applyRightPaneWidth = useCallback((next: number) => {
     const containerWidth = splitRef.current?.getBoundingClientRect().width ?? 0
@@ -706,6 +800,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             }
             onClearQuotes={() => setQuotedSelections([])}
             focusSignal={chatFocusSignal}
+            draftPrefill={chatPrefill}
           />
         </div>
 
@@ -816,8 +911,12 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onExport={(format) => void exportFile(format)}
             saveStatus={saveStatus}
             aiSyncing={aiSyncing}
+            streamingDraft={streamingDraft}
+            copilotDisabled={!configured || chatBusy}
             onStopAi={handleStopChat}
             onQuoteSelection={handleQuoteSelection}
+            onSectionAction={handleSectionAction}
+            onInlineAskAction={handleInlineAskAction}
           />
         </div>
       </div>

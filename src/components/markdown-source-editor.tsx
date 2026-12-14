@@ -11,13 +11,24 @@ import CodeMirror, {
   keymap,
   type ViewUpdate,
 } from '@uiw/react-codemirror'
-import { MessageSquareQuote } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react'
+import {
+  InlineAskToolbar,
+  SectionHoverActions,
+} from '@/components/inline-ask-toolbar'
 import {
   RESUME_ACCENT_PALETTES,
   useAppearanceConfig,
 } from '@/lib/appearance-config'
+import type { SectionCopilotAction } from '@/lib/resume-copilot'
 import { detectSectionAtLine } from '@/lib/resume-sections'
 import type { SelectedResumeQuote } from '@/lib/types'
 
@@ -177,6 +188,12 @@ type FloatingSelectionState = {
   left: number
 }
 
+type HoveredSectionState = {
+  title: string
+  lineNumber: number
+  top: number
+}
+
 function extractSelectionQuote(view: EditorView): SelectedResumeQuote | null {
   const { main } = view.state.selection
   if (main.empty) return null
@@ -205,33 +222,58 @@ export function MarkdownSourceEditor({
   value,
   onChange,
   readOnly = false,
+  copilotDisabled = false,
   onQuoteToChat,
+  onInlineAskAction,
+  onSectionAction,
   onSelectionChange,
 }: {
   value: string
   onChange: (next: string) => void
   readOnly?: boolean
+  copilotDisabled?: boolean
   onQuoteToChat?: (quote: SelectedResumeQuote) => void
+  onInlineAskAction?: (quote: SelectedResumeQuote, instruction: string) => void
+  onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void
   onSelectionChange?: (quote: SelectedResumeQuote | null) => void
 }) {
   const appearance = useAppearanceConfig()
   const { resolvedTheme } = useTheme()
   const containerRef = useRef<HTMLDivElement>(null)
   const isPointerDownRef = useRef(false)
+  const customOpenRef = useRef(false)
   const [interactiveCompartment] = useState(() => new Compartment())
   const [editorView, setEditorView] = useState<EditorView | null>(null)
   const [floating, setFloating] = useState<FloatingSelectionState | null>(null)
+  const [customOpen, setCustomOpen] = useState(false)
+  const [hoveredSection, setHoveredSection] =
+    useState<HoveredSectionState | null>(null)
   const [isMac] = useState(isMacPlatform)
+
+  const closeFloating = useCallback(() => {
+    customOpenRef.current = false
+    setCustomOpen(false)
+    setFloating(null)
+  }, [])
+
+  const handleCustomOpenChange = useCallback((open: boolean) => {
+    customOpenRef.current = open
+    setCustomOpen(open)
+  }, [])
 
   const syncSelectionOverlay = useCallback(
     (view: EditorView | null, hidePill = false) => {
       if (!view) {
-        setFloating(null)
+        if (!customOpenRef.current) setFloating(null)
         onSelectionChange?.(null)
         return
       }
       const quote = extractSelectionQuote(view)
       onSelectionChange?.(quote)
+
+      if (customOpenRef.current) {
+        return
+      }
 
       if (!quote || hidePill) {
         setFloating(null)
@@ -259,8 +301,8 @@ export function MarkdownSourceEditor({
         return
       }
 
-      const pillWidth = 250
-      const pillHeight = 36
+      const pillWidth = 420
+      const pillHeight = 42
       const aboveTop = startCoords.top - rect.top - pillHeight - 8
       const belowTop = endCoords.bottom - rect.top + 8
       const rawTop = aboveTop >= 8 ? aboveTop : belowTop
@@ -275,6 +317,7 @@ export function MarkdownSourceEditor({
         Math.max(10, rect.width - pillWidth - 10),
       )
 
+      setHoveredSection(null)
       setFloating({ quote, top, left })
     },
     [onSelectionChange],
@@ -357,6 +400,7 @@ export function MarkdownSourceEditor({
 
     const scrollHandler = EditorView.domEventHandlers({
       scroll: (_event, view) => {
+        setHoveredSection(null)
         syncSelectionOverlay(view, isPointerDownRef.current)
       },
     })
@@ -393,6 +437,63 @@ export function MarkdownSourceEditor({
     }
   }, [editorView, syncSelectionOverlay])
 
+  function handleContainerMouseMove(event: ReactMouseEvent<HTMLDivElement>) {
+    if (
+      readOnly ||
+      !onSectionAction ||
+      !editorView ||
+      floating ||
+      isPointerDownRef.current
+    ) {
+      return
+    }
+    const target = event.target as HTMLElement | null
+    if (target?.closest('[data-section-toolbar="true"]')) {
+      return
+    }
+    const container = containerRef.current
+    if (!container) return
+
+    const pos = editorView.posAtCoords({
+      x: event.clientX,
+      y: event.clientY,
+    })
+    if (pos === null) {
+      setHoveredSection(null)
+      return
+    }
+    const line = editorView.state.doc.lineAt(pos)
+    if (!line.text.startsWith('## ')) {
+      setHoveredSection(null)
+      return
+    }
+    const title = line.text.slice(3).trim()
+    if (!title) {
+      setHoveredSection(null)
+      return
+    }
+
+    const coords = editorView.coordsAtPos(line.from)
+    if (!coords) {
+      setHoveredSection(null)
+      return
+    }
+    const rect = container.getBoundingClientRect()
+    const top = Math.min(
+      Math.max(6, coords.top - rect.top - 3),
+      Math.max(6, rect.height - 34),
+    )
+
+    setHoveredSection((prev) =>
+      prev &&
+      prev.title === title &&
+      prev.lineNumber === line.number &&
+      Math.abs(prev.top - top) < 2
+        ? prev
+        : { title, lineNumber: line.number, top },
+    )
+  }
+
   const shortcutLabel = isMac ? '⌘I' : 'Ctrl+I'
 
   return (
@@ -400,8 +501,11 @@ export function MarkdownSourceEditor({
       ref={containerRef}
       onPointerDown={() => {
         isPointerDownRef.current = true
-        setFloating(null)
+        setHoveredSection(null)
+        closeFloating()
       }}
+      onMouseMove={handleContainerMouseMove}
+      onMouseLeave={() => setHoveredSection(null)}
       className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
     >
       <CodeMirror
@@ -426,33 +530,35 @@ export function MarkdownSourceEditor({
         className="pane-scroll pane-scroll-surface h-full flex-1 overflow-hidden [&_.cm-editor]:h-full"
       />
 
-      {floating && onQuoteToChat ? (
+      {!readOnly && hoveredSection && !floating && onSectionAction ? (
         <div
-          style={{ top: floating.top, left: floating.left }}
-          className="animate-in fade-in zoom-in-95 absolute z-30 flex items-center gap-1.5 rounded-xl border border-[#5A6ACF]/35 bg-white/95 p-1 shadow-[0_8px_24px_rgba(20,21,43,.14)] backdrop-blur-sm duration-150 dark:border-[#6366F1]/40 dark:bg-[#161926]/95"
+          style={{ top: hoveredSection.top, right: 14 }}
+          className="animate-in fade-in absolute z-20 duration-100"
         >
-          <span className="rounded-lg bg-[#F6F7FB] px-2 py-1 font-mono text-[11px] font-medium text-[#565A78] dark:bg-[#1E2436] dark:text-[#94A3B8]">
-            {floating.quote.section} · L{floating.quote.startLine}
-            {floating.quote.endLine > floating.quote.startLine
-              ? `-${floating.quote.endLine}`
-              : ''}
-          </span>
-          <button
-            type="button"
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => {
-              onQuoteToChat(floating.quote)
-              setFloating(null)
+          <SectionHoverActions
+            sectionTitle={hoveredSection.title}
+            disabled={copilotDisabled}
+            onSelectAction={(title, action) => {
+              onSectionAction(title, action)
+              setHoveredSection(null)
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#5A6ACF] px-2.5 py-1 text-[12px] font-semibold text-white transition-colors hover:bg-[#4f5dbb]"
-          >
-            <MessageSquareQuote className="size-3.5" />
-            <span>引用到对话</span>
-            <kbd className="rounded bg-white/20 px-1 py-0.2 font-mono text-[10px] font-medium text-white">
-              {shortcutLabel}
-            </kbd>
-          </button>
+          />
         </div>
+      ) : null}
+
+      {!readOnly && floating && onInlineAskAction ? (
+        <InlineAskToolbar
+          quote={floating.quote}
+          top={floating.top}
+          left={floating.left}
+          disabled={copilotDisabled}
+          shortcutLabel={shortcutLabel}
+          customOpen={customOpen}
+          onCustomOpenChange={handleCustomOpenChange}
+          onQuickAction={onInlineAskAction}
+          onQuoteToChat={onQuoteToChat}
+          onClose={closeFloating}
+        />
       ) : null}
     </div>
   )

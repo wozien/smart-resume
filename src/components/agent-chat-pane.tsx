@@ -38,9 +38,10 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
-  OVERVIEW_REF_MARKER,
-  type OverviewSummary,
-} from '@/lib/resume-overview'
+  composeMessageWithQuotes,
+  parseUserMessageQuotes,
+} from '@/lib/resume-copilot'
+import { type OverviewSummary } from '@/lib/resume-overview'
 import type {
   PersistedResumeToolPart,
   ResumeMessageMetadata,
@@ -101,59 +102,6 @@ function formatQuoteLineLabel(quote: SelectedResumeQuote): string {
   return quote.startLine === quote.endLine
     ? `L${quote.startLine}`
     : `L${quote.startLine}-${quote.endLine}`
-}
-
-function composeMessageWithQuotes(
-  quotes: SelectedResumeQuote[],
-  instruction: string,
-  includeOverview = false,
-): string {
-  const prefixBlocks: string[] = []
-  if (includeOverview) {
-    prefixBlocks.push(OVERVIEW_REF_MARKER)
-  }
-  for (const quote of quotes) {
-    const lineRange =
-      quote.startLine === quote.endLine
-        ? `第 ${quote.startLine} 行`
-        : `第 ${quote.startLine}-${quote.endLine} 行`
-    prefixBlocks.push(
-      `> 引用正文（${quote.section} · ${lineRange}）：\n\`\`\`markdown\n${quote.text}\n\`\`\``,
-    )
-  }
-  if (prefixBlocks.length === 0) return instruction
-  return `${prefixBlocks.join('\n\n')}\n\n${instruction}`
-}
-
-type ParsedUserQuote = {
-  header: string
-  snippet: string
-}
-
-function parseUserMessageQuotes(raw: string): {
-  hasOverviewRef: boolean
-  quotes: ParsedUserQuote[]
-  quotePrefix: string
-  body: string
-} {
-  let rest = raw
-  let hasOverviewRef = false
-  if (rest.startsWith(OVERVIEW_REF_MARKER)) {
-    hasOverviewRef = true
-    rest = rest.slice(OVERVIEW_REF_MARKER.length).replace(/^\n+/, '')
-  }
-
-  const pattern =
-    /^> 引用正文（([^）]+)）：\n```markdown\n([\s\S]*?)\n```\n*/
-  const quotes: ParsedUserQuote[] = []
-  while (true) {
-    const match = rest.match(pattern)
-    if (!match) break
-    quotes.push({ header: match[1], snippet: match[2] })
-    rest = rest.slice(match[0].length)
-  }
-  const quotePrefix = raw.slice(0, raw.length - rest.length)
-  return { hasOverviewRef, quotes, quotePrefix, body: rest.trim() }
 }
 
 function UserMessageBubble({
@@ -766,6 +714,7 @@ export function AgentChatPane({
   onRemoveQuote,
   onClearQuotes,
   focusSignal,
+  draftPrefill,
   overviewSummary,
   overviewLoading,
 }: {
@@ -797,14 +746,21 @@ export function AgentChatPane({
   onRemoveQuote: (id: string) => void
   onClearQuotes: () => void
   focusSignal: number
+  draftPrefill?: { id: number; text: string } | null
   overviewSummary: OverviewSummary
   overviewLoading: boolean
 }) {
   const router = useRouter()
   const [draft, setDraft] = useState('')
+  const [appliedPrefillId, setAppliedPrefillId] = useState<number | null>(null)
   const [attachOverview, setAttachOverview] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  if (draftPrefill && draftPrefill.id !== appliedPrefillId) {
+    setAppliedPrefillId(draftPrefill.id)
+    setDraft(draftPrefill.text)
+  }
 
   const busy = status === 'submitted' || status === 'streaming'
   const lastMessage = messages.at(-1)
@@ -822,6 +778,18 @@ export function AgentChatPane({
     })
     return () => cancelAnimationFrame(frame)
   }, [focusSignal])
+
+  useEffect(() => {
+    if (!draftPrefill) return
+    const frame = requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      const end = draftPrefill.text.length
+      el.setSelectionRange(end, end)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [draftPrefill])
 
   function handleSend(text: string, overrideIncludeOverview?: boolean) {
     const trimmed = text.trim()

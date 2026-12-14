@@ -1,4 +1,5 @@
 import { NAMED_SECTIONS, type NamedSection } from '@/lib/constants'
+import { stripMd } from '@/lib/md-text'
 
 export const PREAMBLE_TARGET = '文首' as const
 export type EditableSectionTarget = typeof PREAMBLE_TARGET | NamedSection
@@ -214,5 +215,203 @@ export function replaceSnippetInMarkdown(
     ok: false,
     error:
       '未在当前正文中找到匹配的原文片段，请核对原文后重试，或改用 updateSection 更新对应章节',
+  }
+}
+
+export type SectionLocation = {
+  title: string
+  headingLine: number
+  startLine: number
+  endLine: number
+  content: string
+  fullBlock: string
+}
+
+/**
+ * Returns 1-based line ranges and Markdown content for every `## ` section
+ * (plus preamble when non-empty) in the resume body.
+ */
+export function listSectionLocations(body: string): SectionLocation[] {
+  const normalized = body.replace(/\r\n/g, '\n')
+  const lines = normalized.split('\n')
+  const locations: SectionLocation[] = []
+
+  const headingIndices: { title: string; index: number }[] = []
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].startsWith('## ')) {
+      const title = lines[i].slice(3).trim()
+      if (title) headingIndices.push({ title, index: i })
+    }
+  }
+
+  // Preamble before first `## `
+  const firstHeadingIdx =
+    headingIndices.length > 0 ? headingIndices[0].index : lines.length
+  let preStart = 0
+  let preEnd = firstHeadingIdx - 1
+  while (preStart <= preEnd && !lines[preStart].trim()) preStart += 1
+  while (preEnd >= preStart && !lines[preEnd].trim()) preEnd -= 1
+  if (preStart <= preEnd) {
+    const preText = lines.slice(preStart, preEnd + 1).join('\n')
+    locations.push({
+      title: PREAMBLE_TARGET,
+      headingLine: preStart + 1,
+      startLine: preStart + 1,
+      endLine: preEnd + 1,
+      content: preText,
+      fullBlock: preText,
+    })
+  }
+
+  for (let h = 0; h < headingIndices.length; h += 1) {
+    const { title, index } = headingIndices[h]
+    const nextIndex =
+      h + 1 < headingIndices.length ? headingIndices[h + 1].index : lines.length
+    let endIdx = nextIndex - 1
+    while (endIdx > index && !lines[endIdx].trim()) endIdx -= 1
+    const contentLines = lines.slice(index + 1, endIdx + 1)
+    const fullLines = lines.slice(index, endIdx + 1)
+    locations.push({
+      title,
+      headingLine: index + 1,
+      startLine: index + 1,
+      endLine: endIdx + 1,
+      content: contentLines.join('\n').trim(),
+      fullBlock: fullLines.join('\n').trimEnd(),
+    })
+  }
+
+  return locations
+}
+
+export function findSectionLocation(
+  body: string,
+  sectionTitle: string,
+): SectionLocation | null {
+  return (
+    listSectionLocations(body).find((item) => item.title === sectionTitle) ??
+    null
+  )
+}
+
+function normalizeForLooseMatch(text: string): string {
+  return stripMd(text)
+    .replace(/^\s*(?:[-*+•]|\d+\.)\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Maps a rendered plain-text selection from ResumePreview back to the exact
+ * Markdown source snippet and 1-based line range when possible.
+ */
+export function resolvePreviewSelectionInMarkdown(
+  body: string,
+  selectedPlainText: string,
+  sectionHint?: string | null,
+): {
+  section: string
+  startLine: number
+  endLine: number
+  text: string
+} {
+  const trimmedSelection = selectedPlainText.replace(/\r\n/g, '\n').trim()
+  const normalizedBody = body.replace(/\r\n/g, '\n')
+  const lines = normalizedBody.split('\n')
+
+  const scoped = sectionHint ? findSectionLocation(normalizedBody, sectionHint) : null
+  const scopeStart = scoped ? scoped.startLine - 1 : 0
+  const scopeEnd = scoped ? scoped.endLine - 1 : lines.length - 1
+
+  // 1. Exact raw substring match inside scoped section, then whole body
+  const searchRanges: [number, number][] = scoped
+    ? [
+        [scopeStart, scopeEnd],
+        [0, lines.length - 1],
+      ]
+    : [[0, lines.length - 1]]
+
+  for (const [startIdx, endIdx] of searchRanges) {
+    const slice = lines.slice(startIdx, endIdx + 1).join('\n')
+    const idx = slice.indexOf(trimmedSelection)
+    if (idx !== -1) {
+      const before = slice.slice(0, idx)
+      const startLine = startIdx + before.split('\n').length
+      const endLine = startLine + trimmedSelection.split('\n').length - 1
+      return {
+        section: sectionHint || detectSectionAtLine(normalizedBody, startLine),
+        startLine,
+        endLine,
+        text: trimmedSelection,
+      }
+    }
+  }
+
+  // 2. Normalized plain-text line matching (strips Markdown syntax like **bold**, - bullets)
+  const targetLines = trimmedSelection
+    .split('\n')
+    .map(normalizeForLooseMatch)
+    .filter(Boolean)
+
+  if (targetLines.length > 0) {
+    for (const [startIdx, endIdx] of searchRanges) {
+      const normalizedLines: { idx: number; norm: string }[] = []
+      for (let i = startIdx; i <= endIdx; i += 1) {
+        const norm = normalizeForLooseMatch(lines[i])
+        if (norm) normalizedLines.push({ idx: i, norm })
+      }
+
+      if (targetLines.length === 1) {
+        const needle = targetLines[0]
+        const hit = normalizedLines.find((entry) => entry.norm.includes(needle))
+        if (hit) {
+          const lineNumber = hit.idx + 1
+          return {
+            section:
+              sectionHint || detectSectionAtLine(normalizedBody, lineNumber),
+            startLine: lineNumber,
+            endLine: lineNumber,
+            text: lines[hit.idx],
+          }
+        }
+      } else {
+        const firstNeedle = targetLines[0]
+        const lastNeedle = targetLines[targetLines.length - 1]
+        for (let i = 0; i < normalizedLines.length; i += 1) {
+          if (!normalizedLines[i].norm.includes(firstNeedle)) continue
+          const maxSpan = Math.min(
+            normalizedLines.length - 1,
+            i + targetLines.length + 2,
+          )
+          for (let j = i; j <= maxSpan; j += 1) {
+            if (normalizedLines[j].norm.includes(lastNeedle)) {
+              const firstLineIdx = normalizedLines[i].idx
+              const lastLineIdx = normalizedLines[j].idx
+              const rawText = lines
+                .slice(firstLineIdx, lastLineIdx + 1)
+                .join('\n')
+              return {
+                section:
+                  sectionHint ||
+                  detectSectionAtLine(normalizedBody, firstLineIdx + 1),
+                startLine: firstLineIdx + 1,
+                endLine: lastLineIdx + 1,
+                text: rawText,
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Fallback: keep rendered text with section bounds
+  const fallbackStart = scoped?.startLine ?? 1
+  const fallbackEnd = scoped?.endLine ?? fallbackStart
+  return {
+    section: sectionHint || PREAMBLE_TARGET,
+    startLine: fallbackStart,
+    endLine: fallbackEnd,
+    text: trimmedSelection,
   }
 }

@@ -31,6 +31,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NAMED_SECTIONS, type TemplateId } from "@/lib/constants";
+import type {
+  SectionCopilotAction,
+  StreamingDraftState,
+} from "@/lib/resume-copilot";
 import type { ResumeProposal, SelectedResumeQuote } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -55,8 +59,12 @@ export function ResumeArtifactPane({
   onExport,
   saveStatus,
   aiSyncing = false,
+  streamingDraft = null,
+  copilotDisabled = false,
   onStopAi,
   onQuoteSelection,
+  onSectionAction,
+  onInlineAskAction,
 }: {
   mode: ArtifactMode;
   onModeChange: (mode: ArtifactMode) => void;
@@ -79,15 +87,23 @@ export function ResumeArtifactPane({
   onExport: (format: "pdf" | "docx") => void;
   saveStatus: SaveStatus;
   aiSyncing?: boolean;
+  streamingDraft?: StreamingDraftState | null;
+  copilotDisabled?: boolean;
   onStopAi?: () => void;
   onQuoteSelection: (quote: SelectedResumeQuote) => void;
+  onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void;
+  onInlineAskAction?: (quote: SelectedResumeQuote, instruction: string) => void;
 }) {
   const [editorSelection, setEditorSelection] =
     useState<SelectedResumeQuote | null>(null);
   const [isMac] = useState(isMacPlatform);
   const shortcutHint = isMac ? "⌘I / ⌘L" : "Ctrl+I / Ctrl+L";
   const effectiveMode: ArtifactMode =
-    mode === "diff" && !pendingProposal ? "preview" : mode;
+    streamingDraft && mode === "diff"
+      ? "preview"
+      : mode === "diff" && !pendingProposal
+        ? "preview"
+        : mode;
   const emptyBody = body.trim().length === 0;
 
   function insertSectionHeading(sectionName: string) {
@@ -159,7 +175,12 @@ export function ResumeArtifactPane({
             </button>
           </div>
 
-          {aiSyncing ? (
+          {streamingDraft ? (
+            <span className="hidden items-center gap-1.5 rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#5A6ACF] sm:inline-flex">
+              <Loader2 className="size-3 animate-spin" />
+              AI 正在撰写预览…
+            </span>
+          ) : aiSyncing ? (
             <span className="hidden items-center gap-1.5 rounded-full bg-[#EEF0FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#5A6ACF] sm:inline-flex">
               <Loader2 className="size-3 animate-spin" />
               AI 提案中…
@@ -258,8 +279,32 @@ export function ResumeArtifactPane({
         </div>
       </header>
 
-      {/* 在预览/源码视图下提醒存在待审提案 */}
-      {pendingProposal && effectiveMode !== "diff" ? (
+      {/* 在预览/源码视图下提醒存在待审提案（流式撰写期间优先展示实时预览提示） */}
+      {streamingDraft && effectiveMode === "preview" ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#5A6ACF]/25 bg-[#EEF0FF]/80 px-4 py-2 text-[12px] text-[#14152B] dark:border-[#6366F1]/35 dark:bg-[#1E2436] dark:text-[#F1F5F9]">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <Sparkles className="size-3.5 shrink-0 animate-pulse text-[#5A6ACF]" />
+            <span className="truncate font-semibold text-[#5A6ACF] dark:text-[#A5B4FC]">
+              {streamingDraft.targetSection
+                ? `AI 正在撰写「${streamingDraft.targetSection}」实时预览`
+                : "AI 正在撰写实时预览"}
+            </span>
+            <span className="hidden font-mono text-[11px] text-[#565A78] sm:inline dark:text-[#94A3B8]">
+              已输出 {streamingDraft.charCount} 字 · 完成后进入 Diff 确认
+            </span>
+          </div>
+          {onStopAi ? (
+            <button
+              type="button"
+              onClick={onStopAi}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#F04438]/35 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEF3F2] dark:bg-[#161926] dark:text-[#FCA5A5]"
+            >
+              <Square className="size-2.5 fill-current" />
+              停止生成
+            </button>
+          ) : null}
+        </div>
+      ) : pendingProposal && effectiveMode !== "diff" ? (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#5A6ACF]/20 bg-[#EEF0FF]/75 px-4 py-2 text-[12px] text-[#14152B] dark:border-[#6366F1]/30 dark:bg-[#1E2436] dark:text-[#F1F5F9]">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <GitCompareArrows className="size-3.5 shrink-0 text-[#5A6ACF]" />
@@ -305,30 +350,47 @@ export function ResumeArtifactPane({
             body={body}
             templateId={templateId}
             aiSyncing={aiSyncing}
+            streamingDraft={streamingDraft}
+            copilotDisabled={copilotDisabled}
             onSwitchToSource={() => onModeChange("source")}
+            onSectionAction={onSectionAction}
+            onInlineAskAction={onInlineAskAction}
+            onQuoteToChat={onQuoteSelection}
           />
         </div>
       ) : (
         <div className="flex flex-1 flex-col overflow-hidden bg-white">
           {/* AI 生成提案期间锁定源码区以防编辑冲突 */}
-          {aiSyncing ? (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#5A6ACF]/25 bg-[#EEF0FF]/75 px-4 py-2 text-[12px] text-[#5A6ACF] dark:border-[#6366F1]/30 dark:bg-[#1E2436] dark:text-[#A5B4FC]">
-              <div className="flex min-w-0 items-center gap-2">
+          {aiSyncing || streamingDraft ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#5A6ACF]/25 bg-[#EEF0FF]/75 px-4 py-2 text-[12px] text-[#5A6ACF] dark:border-[#6366F1]/30 dark:bg-[#1E2436] dark:text-[#A5B4FC]">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Lock className="size-3.5 shrink-0" />
                 <span className="truncate font-medium">
                   AI 正在基于当前正文生成变更提案，源码区暂已只读锁定以防编辑冲突
                 </span>
               </div>
-              {onStopAi ? (
-                <button
-                  type="button"
-                  onClick={onStopAi}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#F04438]/35 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEF3F2] dark:bg-[#161926] dark:text-[#FCA5A5]"
-                >
-                  <Square className="size-2.5 fill-current" />
-                  停止生成
-                </button>
-              ) : null}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {streamingDraft ? (
+                  <button
+                    type="button"
+                    onClick={() => onModeChange("preview")}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#5A6ACF] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[#4f5dbb]"
+                  >
+                    <Eye className="size-3" />
+                    查看实时预览
+                  </button>
+                ) : null}
+                {onStopAi ? (
+                  <button
+                    type="button"
+                    onClick={onStopAi}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#F04438]/35 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEF3F2] dark:bg-[#161926] dark:text-[#FCA5A5]"
+                  >
+                    <Square className="size-2.5 fill-current" />
+                    停止生成
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : null}
 
@@ -359,8 +421,11 @@ export function ResumeArtifactPane({
           <MarkdownSourceEditor
             value={body}
             onChange={onBodyChange}
-            readOnly={aiSyncing}
+            readOnly={aiSyncing || Boolean(streamingDraft)}
+            copilotDisabled={copilotDisabled}
             onQuoteToChat={onQuoteSelection}
+            onInlineAskAction={onInlineAskAction}
+            onSectionAction={onSectionAction}
             onSelectionChange={setEditorSelection}
           />
 
