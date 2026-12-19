@@ -23,7 +23,12 @@ import {
   replaceSnippetInMarkdown,
   type EditableSectionTarget,
 } from '@/lib/resume-sections'
+import {
+  deriveResumeTitleFromBody,
+  isPlaceholderResumeTitle,
+} from '@/lib/resume-title'
 import type {
+  InterviewProgress,
   PersistedResumeToolPart,
   ResumeProposal,
   ResumeProposalOp,
@@ -35,6 +40,7 @@ type Ctx = { params: Promise<{ id: string }> }
 
 const SECTION_TARGETS = [PREAMBLE_TARGET, ...NAMED_SECTIONS] as const
 const OVERVIEW_SECTION_FILTERS = ['all', ...OVERVIEW_SECTION_KEYS] as const
+const INTERVIEW_STATUS_VALUES = ['pending', 'partial', 'done', 'skipped'] as const
 
 function textFromMessage(message: UIMessage) {
   return message.parts
@@ -140,6 +146,7 @@ export async function POST(request: Request, ctx: Ctx) {
   let workingBody = resume.pendingProposal
     ? resume.pendingProposal.proposedBody
     : resume.body
+  const isCreateMode = workingBody.trim().length === 0
   const operations: ResumeProposalOp[] = resume.pendingProposal
     ? [...resume.pendingProposal.operations]
     : []
@@ -148,6 +155,9 @@ export async function POST(request: Request, ctx: Ctx) {
   let streamedText = ''
   let turnPersisted = false
   let writeChain = Promise.resolve()
+  let latestTargetRole: string | undefined
+  let wroteDraftThisTurn = false
+  let titleUpdatedThisTurn = false
 
   function enqueueMutation<T>(fn: () => Promise<T>): Promise<T> {
     const next = writeChain.then(fn, fn)
@@ -218,6 +228,30 @@ export async function POST(request: Request, ctx: Ctx) {
 
     // Wait for any in-flight tool DB mutation to finish first
     await writeChain
+
+    // Deterministic auto-naming fallback when a first draft was written on a placeholder title
+    if (
+      !aborted &&
+      wroteDraftThisTurn &&
+      !titleUpdatedThisTurn &&
+      isPlaceholderResumeTitle(resume.title)
+    ) {
+      const autoTitle = deriveResumeTitleFromBody(workingBody, latestTargetRole)
+      if (autoTitle) {
+        await db
+          .update(resumes)
+          .set({ title: autoTitle, updatedAt: new Date() })
+          .where(eq(resumes.id, id))
+        titleUpdatedThisTurn = true
+        recordedToolParts.push({
+          type: 'tool-updateResumeTitle',
+          toolCallId: `auto-title-${crypto.randomUUID().slice(0, 8)}`,
+          state: 'output-available',
+          input: { title: autoTitle },
+          output: { ok: true, title: autoTitle },
+        })
+      }
+    }
 
     const now = new Date()
 
@@ -355,10 +389,69 @@ export async function POST(request: Request, ctx: Ctx) {
       model: openai(config.modelName),
       system: buildSystemPrompt(resume.body, resume.pendingProposal, {
         overviewReferenced,
+        currentTitle: resume.title,
       }),
       messages: await convertToModelMessages(sanitizedMessages),
       abortSignal: request.signal,
       tools: {
+        ...(isCreateMode
+          ? {
+              updateInterviewProgress: tool({
+                description:
+                  '在创建模式下同步简历各维度的最新收集进度，供界面顶栏实时可视化展示。每轮采访提问或出稿前调用一次，无需向用户解释本工具调用。',
+                inputSchema: z.object({
+                  targetRole: z
+                    .string()
+                    .max(40)
+                    .optional()
+                    .describe('用户已明确的目标岗位名称，如“高级前端工程师”'),
+                  basics: z
+                    .enum(INTERVIEW_STATUS_VALUES)
+                    .describe('基本信息（姓名、联系方式、城市等）收集状态'),
+                  experience: z
+                    .enum(INTERVIEW_STATUS_VALUES)
+                    .describe('工作/实习与项目经历收集状态'),
+                  experienceDetail: z
+                    .string()
+                    .max(24)
+                    .optional()
+                    .describe('工作/项目经历的简洁进度说明，如“1/2”或“已收集 2 段”'),
+                  education: z
+                    .enum(INTERVIEW_STATUS_VALUES)
+                    .describe('教育背景收集状态'),
+                  skills: z
+                    .enum(INTERVIEW_STATUS_VALUES)
+                    .describe('核心技能收集状态'),
+                  currentFocus: z
+                    .string()
+                    .max(30)
+                    .optional()
+                    .describe('本轮正在聚焦收集的维度名称'),
+                }),
+                execute: async (input, { toolCallId }) => {
+                  const progress: InterviewProgress = {
+                    targetRole: input.targetRole?.trim() || undefined,
+                    basics: input.basics,
+                    experience: input.experience,
+                    experienceDetail: input.experienceDetail?.trim() || undefined,
+                    education: input.education,
+                    skills: input.skills,
+                    currentFocus: input.currentFocus?.trim() || undefined,
+                  }
+                  if (progress.targetRole) {
+                    latestTargetRole = progress.targetRole
+                  }
+                  recordedToolParts.push({
+                    type: 'tool-updateInterviewProgress',
+                    toolCallId,
+                    state: 'output-available',
+                    output: { ok: true, progress },
+                  })
+                  return { ok: true as const, progress }
+                },
+              }),
+            }
+          : {}),
         readUserOverview: tool({
           description:
             '只读检索用户在个人中心维护的结构化「简历概况」（基本信息、工作经历、项目经历、教育经历、技能、个人总结）。仅在用户主动提及参考/补充概况内容，或显式引用「@简历概况」时按需调用；不会修改任何数据。',
@@ -532,6 +625,7 @@ export async function POST(request: Request, ctx: Ctx) {
           }),
           execute: ({ markdown, summary }, { toolCallId }) =>
             enqueueMutation(async () => {
+              wroteDraftThisTurn = true
               const label =
                 summary?.trim() ||
                 (baseBody.trim().length === 0
@@ -575,6 +669,7 @@ export async function POST(request: Request, ctx: Ctx) {
                 .update(resumes)
                 .set({ title: nextTitle, updatedAt: new Date() })
                 .where(eq(resumes.id, id))
+              titleUpdatedThisTurn = true
               turnToolSummaries.push(`更新标题为「${nextTitle}」`)
               const output = { ok: true as const, title: nextTitle }
               recordedToolParts.push({

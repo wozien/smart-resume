@@ -488,6 +488,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     ) =>
       api<{
         ok?: boolean
+        title?: string
         body?: string
         previousBody?: string | null
         revisionCount?: number
@@ -507,6 +508,9 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
 
       if (variables.action === 'accept' && typeof data.body === 'string') {
         setBody(data.body)
+        if (typeof data.title === 'string' && data.title.trim()) {
+          setTitle(data.title)
+        }
         if (typeof data.revisionCount === 'number') {
           setRevisionCount(data.revisionCount)
         }

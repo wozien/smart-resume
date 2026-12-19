@@ -8,6 +8,10 @@ import {
   getRevisionCount,
   snapshotCurrentBodyIfChanged,
 } from '@/lib/resume-revisions'
+import {
+  deriveResumeTitleFromBody,
+  isPlaceholderResumeTitle,
+} from '@/lib/resume-title'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -89,10 +93,15 @@ export async function POST(request: Request, ctx: Ctx) {
   })
 
   const nextPreviousBody = row.body.trim() ? row.body : row.previousBody
+  const autoTitle = isPlaceholderResumeTitle(row.title)
+    ? deriveResumeTitleFromBody(finalBody)
+    : null
+  const nextTitle = autoTitle ?? row.title
 
   await db
     .update(resumes)
     .set({
+      title: nextTitle,
       body: finalBody,
       previousBody: nextPreviousBody,
       pendingProposal: null,
@@ -103,6 +112,7 @@ export async function POST(request: Request, ctx: Ctx) {
   const revisionCount = await getRevisionCount(id)
 
   return NextResponse.json({
+    title: nextTitle,
     body: finalBody,
     previousBody: nextPreviousBody,
     revisionCount,

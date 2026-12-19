@@ -22,6 +22,7 @@ import { api } from '@/lib/api'
 import { UNNAMED_TITLE } from '@/lib/constants'
 import { setPendingPrompt } from '@/lib/pending-prompt'
 import { EMPTY_OVERVIEW, summarizeOverview } from '@/lib/resume-overview'
+import { deriveInitialTitleFromPrompt } from '@/lib/resume-title'
 import type { ModelConfigPublic, ResumeOverview } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -43,12 +44,6 @@ const QUICK_PROMPTS = [
     prompt: '我想重点打磨技术与项目经历，请引导我用 STAR 法则补充背景、行动与量化成果指标，生成专业简历。',
   },
 ] as const
-
-function deriveTitleFromPrompt(text: string): string {
-  const cleaned = text.replace(/\s+/g, ' ').trim()
-  if (!cleaned) return UNNAMED_TITLE
-  return cleaned.length > 18 ? `${cleaned.slice(0, 18)}…` : cleaned
-}
 
 export default function AppShell() {
   const router = useRouter()
@@ -112,7 +107,7 @@ export default function AppShell() {
     if (!trimmed || create.isPending) return
     setPendingAction('prompt')
     create.mutate({
-      title: deriveTitleFromPrompt(trimmed),
+      title: deriveInitialTitleFromPrompt(trimmed),
       body: '',
       initialPrompt: trimmed,
     })

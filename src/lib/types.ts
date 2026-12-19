@@ -8,12 +8,25 @@ export type ResumeListItem = {
   preview: string
 }
 
+export type InterviewDimensionStatus = 'pending' | 'partial' | 'done' | 'skipped'
+
+export type InterviewProgress = {
+  targetRole?: string
+  basics: InterviewDimensionStatus
+  experience: InterviewDimensionStatus
+  experienceDetail?: string
+  education: InterviewDimensionStatus
+  skills: InterviewDimensionStatus
+  currentFocus?: string
+}
+
 export type PersistedResumeToolType =
   | 'tool-writeResumeBody'
   | 'tool-updateSection'
   | 'tool-replaceResumeSnippet'
   | 'tool-updateResumeTitle'
   | 'tool-readUserOverview'
+  | 'tool-updateInterviewProgress'
 
 export type PersistedResumeToolPart = {
   type: PersistedResumeToolType
@@ -38,6 +51,7 @@ export type PersistedResumeToolPart = {
     proposalId?: string
     empty?: boolean
     filledSections?: string[]
+    progress?: InterviewProgress
   }
 }
 
