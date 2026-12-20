@@ -1,3 +1,7 @@
+/**
+ * 服务端 PDF 简历导出器（基于 pdf-lib + fontkit）。
+ * 懒加载并缓存 Noto Sans SC 中文字体，支持单栏与双栏两种 A4 排版布局与自动分页。
+ */
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, rgb } from 'pdf-lib'
 import { NAMED_SECTIONS, type TemplateId } from '@/lib/constants'
@@ -7,6 +11,7 @@ import { parseResumeBody } from '@/lib/resume-sections'
 const FONT_URL =
   'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-sc@5.2.8/chinese-simplified-400-normal.ttf'
 
+// 模块级 Promise 缓存中文字体字节流，避免每次导出重复下载数 MB 字体文件
 let fontBytesPromise: Promise<ArrayBuffer> | null = null
 
 async function loadFontBytes() {
@@ -21,6 +26,9 @@ async function loadFontBytes() {
 
 type PdfFont = Awaited<ReturnType<PDFDocument['embedFont']>>
 
+/**
+ * 按逐字符实测渲染宽度进行中文/英文混排自动折行，确保文本不超出栏宽。
+ */
 function wrapText(font: PdfFont, text: string, size: number, maxWidth: number) {
   const words = stripMd(text).split('')
   const lines: string[] = []
@@ -136,6 +144,7 @@ export async function buildPdf(body: string, templateId: TemplateId) {
   const startY = y
 
   if (dual) {
+    // 双栏模式：先绘制右侧「技能」侧栏，再将 y 复位至 startY 绘制左侧主栏
     drawSection('技能', parsed.named['技能'], sidebarX, sidebarWidth)
     const sidebarBottom = y
     y = startY

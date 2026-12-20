@@ -1,3 +1,7 @@
+/**
+ * 轻量 Markdown 文本清洗与分块工具。
+ * 供 PDF / Word 导出、标题推导与划词模糊匹配等纯文本场景复用。
+ */
 export function stripMd(text: string) {
   return text
     .replace(/\*\*(.+?)\*\*/g, '$1')

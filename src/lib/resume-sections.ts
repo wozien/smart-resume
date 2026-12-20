@@ -1,3 +1,7 @@
+/**
+ * 简历 Markdown 章节解析、局部替换与预览划词回溯工具。
+ * 维护文首与约定二级章节（`## `）的结构边界，供预览/导出/Agent 局部编辑与 Copilot 联动共用。
+ */
 import { NAMED_SECTIONS, type NamedSection } from '@/lib/constants'
 import { stripMd } from '@/lib/md-text'
 
@@ -132,7 +136,7 @@ export function replaceSectionInMarkdown(
     return serializeOrderedSections(preamble, sections)
   }
 
-  // Insert new named section in canonical NAMED_SECTIONS order when possible
+  // 新增具名章节时尽量按 NAMED_SECTIONS 标准顺序插入，保证单/双栏排版结构一致
   const canonicalIndex = NAMED_SECTIONS.indexOf(section)
   let insertAt = sections.length
   for (let i = 0; i < sections.length; i += 1) {
@@ -146,6 +150,9 @@ export function replaceSectionInMarkdown(
   return serializeOrderedSections(preamble, sections)
 }
 
+/**
+ * 在正文中唯一匹配并替换指定原文片段；若命中 0 处或多处则返回明确错误引导模型补充上下文或改用章节更新。
+ */
 export function replaceSnippetInMarkdown(
   body: string,
   oldText: string,
@@ -178,7 +185,7 @@ export function replaceSnippetInMarkdown(
     return { ok: true, body: nextBody }
   }
 
-  // Fallback: match by line with trailing whitespace trimmed
+  // 兜底策略：忽略每行末尾多余空白后做逐行匹配，提高模型输出片段的命中率
   const bodyLines = normalizedBody.split('\n')
   const oldLines = normalizedOld.split('\n').map((line) => line.trimEnd())
   if (oldLines.length > 0 && oldLines.length <= bodyLines.length) {
@@ -228,8 +235,7 @@ export type SectionLocation = {
 }
 
 /**
- * Returns 1-based line ranges and Markdown content for every `## ` section
- * (plus preamble when non-empty) in the resume body.
+ * 返回正文中每个 `## ` 章节（及非空文首）的 1-based 行号区间与原始内容。
  */
 export function listSectionLocations(body: string): SectionLocation[] {
   const normalized = body.replace(/\r\n/g, '\n')
@@ -302,8 +308,8 @@ function normalizeForLooseMatch(text: string): string {
 }
 
 /**
- * Maps a rendered plain-text selection from ResumePreview back to the exact
- * Markdown source snippet and 1-based line range when possible.
+ * 将右侧渲染预览中划选的纯文本映射回精确的 Markdown 源码片段与 1-based 行号区间。
+ * 优先在提示章节内精确匹配，失败后再剥离 Markdown 语法做逐行模糊匹配。
  */
 export function resolvePreviewSelectionInMarkdown(
   body: string,

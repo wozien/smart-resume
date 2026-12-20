@@ -1,3 +1,7 @@
+/**
+ * 创建模式引导式采访进度的提取与归一化工具。
+ * 同时兼容流式实时工具参数与刷新后持久化的消息 metadata，避免额外建表。
+ */
 import type { UIMessage } from 'ai'
 import type {
   InterviewDimensionStatus,
@@ -55,8 +59,8 @@ function normalizeProgress(candidate: unknown): InterviewProgress | null {
 }
 
 /**
- * Extracts the most recent structured interview progress reported by the Agent
- * from either live streaming tool parts or persisted message metadata.
+ * 逆序扫描对话消息，提取 Agent 最近一次上报的结构化采访进度。
+ * 优先读取工具 output 中的规范化状态，流式尚未返回时兜底读取 input。
  */
 export function extractLatestInterviewProgress(
   messages: UIMessage[],

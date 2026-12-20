@@ -1,3 +1,8 @@
+/**
+ * 服务端 Word（.docx）简历导出器。
+ * 将 Markdown 解析为文首、约定章节与未识别扩展章节后生成 Word Buffer。
+ * 注意：当前版本尚未对双栏模板做分栏表格布局。
+ */
 import {
   AlignmentType,
   Document,
@@ -12,6 +17,7 @@ import { parseResumeBody } from '@/lib/resume-sections'
 
 function runs(text: string, extra?: { bold?: boolean; size?: number }) {
   const size = extra?.size ?? 22
+  // docx 的 TextRun 不自动识别 \n，需拆成带显式 break 的多个 TextRun
   const parts = stripMd(text).split('\n')
   return parts.flatMap((part, index) => {
     const run = new TextRun({ text: part, bold: extra?.bold, size, font: 'Microsoft YaHei' })
@@ -68,6 +74,7 @@ export async function buildDocx(body: string, _templateId: TemplateId) {
     })
   }
 
+  // 优先按约定章节顺序输出，未识别的自定义章节追加在末尾以防内容丢失
   for (const name of NAMED_SECTIONS) {
     children.push(...sectionBlocks(name, parsed.named[name]))
   }

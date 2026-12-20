@@ -1,5 +1,10 @@
 'use client'
 
+/**
+ * 简历预览与 Markdown 编辑器的客户端外观偏好 Store。
+ * 基于 `useSyncExternalStore` + `localStorage` 实现跨组件即时同步与安全边界校验，
+ * 不走服务端持久化。
+ */
 import { useSyncExternalStore } from 'react'
 
 export type ResumeAccentTheme = 'indigo' | 'slate' | 'emerald' | 'rose' | 'amber'
@@ -116,11 +121,13 @@ const STORAGE_KEY = 'smart-resume-appearance-v1'
 const listeners = new Set<() => void>()
 
 function loadFromStorage(): AppearanceConfig {
+  // SSR 阶段没有 window，直接回退默认配置以保证水合一致
   if (typeof window === 'undefined') return DEFAULT_APPEARANCE_CONFIG
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY)
     if (!raw) return DEFAULT_APPEARANCE_CONFIG
     const parsed = JSON.parse(raw) as Partial<AppearanceConfig>
+    // 逐字段做枚举与数值范围校验，防止旧版本脏数据导致样式异常
     return {
       accentTheme:
         parsed.accentTheme && parsed.accentTheme in RESUME_ACCENT_PALETTES
@@ -204,17 +211,21 @@ function getSnapshot(): AppearanceConfig {
   return currentConfig
 }
 
+// 服务端快照固定返回默认值，避免 Next.js 水合阶段出现客户端/服务端配置不一致
 function getServerSnapshot(): AppearanceConfig {
   return DEFAULT_APPEARANCE_CONFIG
 }
 
+/**
+ * 局部更新外观偏好，立即持久化到 localStorage 并通知所有订阅组件重绘。
+ */
 export function updateAppearanceConfig(patch: Partial<AppearanceConfig>) {
   currentConfig = { ...currentConfig, ...patch }
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(currentConfig))
     } catch {
-      // ignore quota / private mode
+      // 忽略配额超限或隐私模式写入失败
     }
   }
   for (const listener of listeners) {
@@ -228,7 +239,7 @@ export function resetAppearanceConfig() {
     try {
       window.localStorage.removeItem(STORAGE_KEY)
     } catch {
-      // ignore
+      // 忽略删除异常
     }
   }
   for (const listener of listeners) {

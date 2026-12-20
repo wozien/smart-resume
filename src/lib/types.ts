@@ -1,3 +1,8 @@
+/**
+ * 前后端共享的核心领域类型定义。
+ * 覆盖简历列表/详情、Agent 工具卡片持久化结构、变更提案（Proposal）、
+ * 多版本修订记录、引导式采访进度、模型配置与个人中心「简历概况」。
+ */
 import type { TemplateId } from '@/lib/constants'
 
 export type ResumeListItem = {

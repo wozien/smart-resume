@@ -1,3 +1,7 @@
+/**
+ * Route Handler 统一鉴权守卫：校验 DATABASE_URL 配置与当前登录会话。
+ * 未配置数据库返回 503，未登录返回 401，均遵循 `{ error: string }` 响应规范。
+ */
 import { headers } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { getAuth } from '@/lib/auth'

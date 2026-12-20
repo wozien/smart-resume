@@ -1,3 +1,7 @@
+/**
+ * 个人中心「简历概况」的数据校验、摘要统计与 Markdown 单向渲染工具。
+ * 遵循 ADR-0006：概况仅作为用户级底稿，初始化简历时做一次性复制而非主档联动。
+ */
 import { z } from 'zod'
 import type {
   ResumeOverview,
@@ -138,6 +142,7 @@ function coerceEducation(value: unknown): ResumeOverviewEducationItem {
 }
 
 export function normalizeOverview(input: unknown): ResumeOverview {
+  // 对外部输入做容错归一化并截断超长列表，防止缺少 id 或字段类型异常导致 Zod 校验整包失败
   const row = asRecord(input)
   const basics = asRecord(row.basics)
   return {
@@ -362,8 +367,8 @@ function formatDescriptionBullets(raw: string): string {
 }
 
 /**
- * Renders a user's structured ResumeOverview into standard 5-section Markdown
- * matching NAMED_SECTIONS and ADR-0001 / ADR-0003 / ADR-0006 (one-time copy).
+ * 将用户结构化「简历概况」一次性渲染为符合 NAMED_SECTIONS 约定的标准 Markdown
+ * （对应 ADR-0001 / ADR-0003 / ADR-0006，仅做复制不产生主档投影）。
  */
 export function renderOverviewToMarkdown(overview: ResumeOverview): string {
   const blocks: string[] = []
@@ -454,6 +459,9 @@ export function renderOverviewToMarkdown(overview: ResumeOverview): string {
   return blocks.join('\n\n')
 }
 
+/**
+ * 按模块名筛选「简历概况」中非空条目，供 Agent 工具 `readUserOverview` 按需返回以节省上下文。
+ */
 export function pickOverviewSections(
   overview: ResumeOverview,
   requestedSections?: readonly string[],

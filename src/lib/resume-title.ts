@@ -1,3 +1,7 @@
+/**
+ * 简历标题识别、首页首句智能初命名与正文自动推导工具。
+ * 避免直接硬截断对话首句作为标题，并在模型首次出稿漏调改名工具时提供确定性兜底。
+ */
 import { UNNAMED_TITLE } from '@/lib/constants'
 import { stripMd } from '@/lib/md-text'
 import { parseResumeBody } from '@/lib/resume-sections'
@@ -15,8 +19,8 @@ const CONVERSATIONAL_PREFIX =
   /^(我想|我要|我是|请帮我|帮我|你好|麻烦|可以帮我|希望能|打算|准备)/
 
 /**
- * Returns true if the resume title is still a default/placeholder or rough
- * truncated conversational prompt that should be auto-replaced on first draft.
+ * 判断简历标题是否仍为默认占位名或早期硬截断的对话首句，
+ * 为 true 时允许首次出稿自动替换为「姓名 - 目标岗位」。
  */
 export function isPlaceholderResumeTitle(title: string): boolean {
   const trimmed = title.trim()
@@ -68,9 +72,8 @@ function extractNameFromPrompt(text: string): string | null {
 }
 
 /**
- * Derives a clean initial title from the user's opening prompt on the home page.
- * Avoids ugly hard-truncated conversational sentences by falling back to UNNAMED_TITLE
- * until the Agent produces a first draft and auto-names it as "姓名 - 目标岗位".
+ * 从首页开启对话的首句推导简洁初始标题。
+ * 若无法提取明确姓名/岗位且像口语长句，则回退为 UNNAMED_TITLE，留待首次出稿自动命名。
  */
 export function deriveInitialTitleFromPrompt(text: string): string {
   const cleaned = text.replace(/\s+/g, ' ').trim()
@@ -179,8 +182,8 @@ function extractRoleFromMarkdown(markdown: string): string | null {
 }
 
 /**
- * Deterministic fallback to derive a clean "姓名 - 目标岗位" title from generated Markdown
- * when the model creates the first draft without explicitly calling updateResumeTitle.
+ * 确定性兜底：当模型首次生成初稿却未主动调用 updateResumeTitle 时，
+ * 从 Markdown 文首/经历与目标岗位提示中推导「姓名 - 目标岗位」格式标题。
  */
 export function deriveResumeTitleFromBody(
   markdown: string,

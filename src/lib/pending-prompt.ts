@@ -1,3 +1,8 @@
+/**
+ * 跨路由一次性传递「首页首句提问」的暂存工具。
+ * 首页新建简历后写入，进入工作区自动读取并立即销毁，避免刷新后重复发送。
+ * 同时维护内存 Map 兜底，防止无痕模式或 sessionStorage 禁用时丢失。
+ */
 const STORAGE_PREFIX = 'pending-resume-prompt:'
 const memoryFallback = new Map<string, string>()
 
@@ -9,7 +14,7 @@ export function setPendingPrompt(resumeId: string, prompt: string) {
   try {
     window.sessionStorage.setItem(`${STORAGE_PREFIX}${resumeId}`, trimmed)
   } catch {
-    // private mode / storage quota
+    // 隐私模式或存储配额已满时退回内存兜底
   }
 }
 
@@ -26,7 +31,7 @@ export function takePendingPrompt(resumeId: string): string | null {
       return fromStorage
     }
   } catch {
-    // ignore storage errors
+    // 忽略存储读取异常，回退使用内存副本
   }
   return fromMemory
 }

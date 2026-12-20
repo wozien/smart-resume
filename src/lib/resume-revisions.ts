@@ -1,3 +1,7 @@
+/**
+ * 服务端修订历史（resume_revisions）管理辅助函数。
+ * 负责旧版单字段 `previousBody` 的平滑迁移与变更前的自动快照备份。
+ */
 import { count, desc, eq } from 'drizzle-orm'
 import { getDb } from '@/db'
 import { resumeRevisions } from '@/db/schema'
@@ -35,8 +39,8 @@ export async function getLatestRevision(resumeId: string) {
 }
 
 /**
- * Ensures any legacy single-slot `previousBody` is migrated into `resume_revisions`
- * the first time revisions are read or mutated.
+ * 兼容旧数据：首次读取或修改修订历史时，若表中尚无记录但存在旧版 `previousBody`，
+ * 自动补种为两条初始修订记录，避免历史内容在升级后丢失。
  */
 export async function ensureLegacyRevisionsSeeded(resume: {
   id: string
@@ -77,8 +81,8 @@ export async function ensureLegacyRevisionsSeeded(resume: {
 }
 
 /**
- * If the current body differs from the latest recorded revision (e.g. initial body
- * or unsaved manual edits before an AI overwrite/restore), auto-snapshot it first.
+ * 若当前正文与最新一条修订记录不同（例如刚手改完准备应用 AI 提案或恢复旧版），
+ * 先自动备份一份里程碑快照，确保用户任何改动都可回溯。
  */
 export async function snapshotCurrentBodyIfChanged(params: {
   resumeId: string

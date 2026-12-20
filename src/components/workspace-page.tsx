@@ -49,7 +49,8 @@ import { cn } from '@/lib/utils'
 
 const RIGHT_PANE_WIDTH_KEY = 'workspace-right-pane-width'
 const MIN_CHAT_PANE = 360
-const MIN_RIGHT_PANE = 320
+// 保证右栏顶栏（图标切换 + 模板 + 修订历史 + 导出）及 Diff 操作栏不被裁切
+const MIN_RIGHT_PANE = 420
 const DEFAULT_RIGHT_PANE = 560
 const RESIZE_STEP = 24
 
@@ -838,7 +839,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             'h-full flex-col overflow-hidden bg-[#F6F7FB]',
             mobileTab === 'artifact' ? 'flex w-full' : 'hidden',
             rightPaneOpen
-              ? 'lg:flex lg:w-(--right-pane-width) lg:shrink-0'
+              ? 'lg:flex lg:w-(--right-pane-width) lg:min-w-[420px] lg:shrink-0'
               : 'lg:hidden',
           )}
           style={

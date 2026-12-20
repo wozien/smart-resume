@@ -1,3 +1,8 @@
+/**
+ * 简历 Agent 系统提示词（System Prompt）构建器。
+ * 集中约束 Markdown 章节结构、防编造与占位符铁律、分步采访节奏、Diff 提案机制
+ * 以及「简历概况」按需读取规则，并按正文是否为空动态切换「创建引导 / 精准润色」模式。
+ */
 import { NAMED_SECTIONS } from '@/lib/constants'
 import { isPlaceholderResumeTitle } from '@/lib/resume-title'
 import type { ResumeProposal } from '@/lib/types'
@@ -41,6 +46,7 @@ export function buildSystemPrompt(
     currentTitle?: string
   },
 ) {
+  // 存在未确认提案时以提案草稿作为工作正文，保证连续多轮追问在同一份 Diff 上累积合并
   const workingBody = pendingProposal ? pendingProposal.proposedBody : body
   const empty = workingBody.trim().length === 0
   const currentTitle = options?.currentTitle?.trim() || ''

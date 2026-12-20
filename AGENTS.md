@@ -36,6 +36,8 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - shadcn：`components.json` 中 `"rsc": false`；基础控件用 `src/components/ui/` + `cn()`
 - `DATABASE_URL` 只出现在服务端（`.env.local`、Route Handler、Drizzle）
 - Kit 读 `.env.local`；migrate 优先 `DATABASE_URL_UNPOOLED`；没有真实表和非空 URL 时不跑 Kit
+- 编写核心逻辑时加上必要的中文注释，说明设计意图、关键约束、边界条件或并发/兜底处理，避免无意义的复述代码注释
+- Git commit message 遵循 Conventional Commits（`<type>: <摘要>`，详见 `.agents/rules/commit-msg.mdc`），摘要必须用中文编写且精简简短（建议 ≤ 20 字，不加句号结尾）
 
 ## Agent skills
 

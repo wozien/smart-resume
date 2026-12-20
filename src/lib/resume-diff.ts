@@ -1,3 +1,8 @@
+/**
+ * 简历 Markdown 行级与字符级 Diff 计算引擎。
+ * 采用前后缀裁剪 + LCS 动态规划生成按章节归类的变更块（Hunk），
+ * 并支持用户逐块采纳或拒绝后重建最终正文。
+ */
 export type InlineDiffToken = {
   type: 'equal' | 'delete' | 'insert'
   text: string
@@ -46,6 +51,9 @@ function toLines(text: string): string[] {
   return normalized.split('\n')
 }
 
+/**
+ * 使用前后公共前后缀裁剪缩小 DP 矩阵规模，再通过 LCS 计算行级增删改操作。
+ */
 function lcsDiffLines(oldLines: string[], newLines: string[]): LineOp[] {
   let prefix = 0
   while (
@@ -93,7 +101,7 @@ function lcsDiffLines(oldLines: string[], newLines: string[]): LineOp[] {
       })
     }
   } else if (m * n > 250_000) {
-    // Safety fallback for unusually huge texts
+    // 文本差异过大时退化为整块替换，防止 DP 矩阵占用过多内存与阻塞主线程
     for (let i = 0; i < m; i += 1) {
       ops.push({
         type: 'delete',
@@ -189,6 +197,9 @@ function mergeTokens(tokens: InlineDiffToken[]): InlineDiffToken[] {
   return merged
 }
 
+/**
+ * 对同一变更块中成对的删/增行计算字符级差异，用于前端高亮细微改字。
+ */
 function computeInlineLinePair(
   oldLine: string,
   newLine: string,
@@ -196,6 +207,7 @@ function computeInlineLinePair(
   if (!oldLine || !newLine) return null
   const a = Array.from(oldLine)
   const b = Array.from(newLine)
+  // 超长单行跳过字符级高亮，避免性能抖动
   if (a.length > 360 || b.length > 360) return null
 
   let prefix = 0
@@ -233,7 +245,7 @@ function computeInlineLinePair(
 
   const common = prefix + suffix + dp[0]
   const maxLen = Math.max(a.length, b.length)
-  // Skip noisy inline diff when lines share very little text
+  // 两行相似度过低时（<22%）不再做行内碎块对比，避免视觉噪点过大
   if (maxLen > 0 && common / maxLen < 0.22) {
     return null
   }
@@ -358,7 +370,7 @@ export function computeResumeDiff(
     }
 
     const section = detectHunkSection(currentSection, removedLines, addedLines)
-    // Advance currentSection based on accepted/new headings
+    // 根据新增内容里的二级标题推进当前章节上下文，确保后续 hunk 归属准确
     for (const line of addedLines) {
       const heading = headingFromLine(line)
       if (heading) currentSection = heading
@@ -402,6 +414,9 @@ export function computeResumeDiff(
   }
 }
 
+/**
+ * 根据用户勾选采纳的 hunk ID 集合，将 Diff 序列重建为最终落库的 Markdown 正文。
+ */
 export function applyDiffDecisions(
   diff: ResumeDiffResult,
   acceptedHunkIds: ReadonlySet<string>,

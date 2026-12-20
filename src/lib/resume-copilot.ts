@@ -1,3 +1,7 @@
+/**
+ * 简历双栏 Copilot 共享工具：统一管理章节悬浮指令、划词微调（Inline Ask）指令、
+ * 引用消息的序列化/反序列化，以及从流式工具调用中合成实时预览正文。
+ */
 import type { UIMessage } from 'ai'
 import { NAMED_SECTIONS } from '@/lib/constants'
 import { OVERVIEW_REF_MARKER } from '@/lib/resume-overview'
@@ -150,8 +154,9 @@ const VALID_SECTION_TARGETS = new Set<string>([
 ])
 
 /**
- * Extracts a live preview Markdown body from in-flight tool call streams
- * (writeResumeBody / updateSection / replaceResumeSnippet) on the active turn.
+ * 从当前正在生成的 assistant 消息的流式工具参数中提取草稿正文
+ * （兼容 writeResumeBody / updateSection / replaceResumeSnippet），
+ * 驱动右侧预览面板在整轮回复结束前即实时呈现改动效果。
  */
 export function extractStreamingDraftPreview(
   messages: UIMessage[],
