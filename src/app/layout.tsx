@@ -9,7 +9,7 @@ const inter = Inter({
 })
 
 export const metadata: Metadata = {
-  title: '智能简历',
+  title: '智简助手',
   description: '管理、生成并导出你的简历',
 }
 

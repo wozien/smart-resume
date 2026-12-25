@@ -246,11 +246,11 @@ function SidebarNav({
           className="shadow-[0_4px_12px_rgba(90,106,207,.24)]"
         />
         {collapsed ? (
-          <span className="sr-only">智能简历</span>
+          <span className="sr-only">智简助手</span>
         ) : (
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-[15px] font-extrabold tracking-tight text-[#14152B]">
-              智能简历
+              智简助手
             </span>
             <span className="rounded-md bg-[#EEF0FF] px-1.5 py-0.5 text-[10px] font-bold tracking-wider text-[#5A6ACF] uppercase">
               AI

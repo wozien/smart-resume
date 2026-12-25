@@ -13,7 +13,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
             size="md"
             className="shadow-[0_6px_18px_rgba(90,106,207,.25)]"
           />
-          <span className="text-xl font-extrabold tracking-tight text-[#14152B]">智能简历</span>
+          <span className="text-xl font-extrabold tracking-tight text-[#14152B]">智简助手</span>
           <span className="rounded-md bg-[#EEF0FF] px-1.5 py-0.5 text-[11px] font-bold tracking-wider text-[#5A6ACF] uppercase">
             AI
           </span>
