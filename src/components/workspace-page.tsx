@@ -28,6 +28,7 @@ import { ResumeRevisionSheet } from '@/components/resume-revision-sheet'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api } from '@/lib/api'
+import { useAppearanceConfig } from '@/lib/appearance-config'
 import type { TemplateId } from '@/lib/constants'
 import { takePendingPrompt } from '@/lib/pending-prompt'
 import {
@@ -245,6 +246,7 @@ export default function WorkspacePage() {
 function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
   const searchParams = useSearchParams()
   const queryClient = useQueryClient()
+  const appearance = useAppearanceConfig()
   const initialMode: ArtifactMode =
     searchParams.get('mode') === 'source'
       ? 'source'
@@ -563,10 +565,19 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     if (exportingFormat !== null) return
     setExportingFormat(format)
     try {
+      // 将当前网页预览外观配置一并下发，确保导出文件与预览所见即所得
+      const style = {
+        accentTheme: appearance.accentTheme,
+        previewFontFamily: appearance.previewFontFamily,
+        previewFontSize: appearance.previewFontSize,
+        previewLineHeight: appearance.previewLineHeight,
+        previewLetterSpacing: appearance.previewLetterSpacing,
+        previewSectionGap: appearance.previewSectionGap,
+      }
       const res = await fetch(`/api/resumes/${id}/export`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ format, templateId }),
+        body: JSON.stringify({ format, templateId, style }),
       })
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string }
@@ -639,6 +650,20 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
         : `L${quote.startLine}-${quote.endLine}`
     toast.success(`已引用「${quote.section}」${lineLabel} 到 AI 对话框`)
   }, [])
+
+  function handleCompressToOnePage(estimatedPages: number) {
+    if (!configured) {
+      toast.warning('请先在设置中配置模型密钥')
+      return
+    }
+    if (chatBusy) {
+      toast.info('AI 正在回复中，请稍候或先停止当前生成')
+      return
+    }
+    const prompt = `当前简历按 A4 排版约占 ${estimatedPages.toFixed(1)} 页，已超出 1 页纸。请通读全文，识别冗长表述、重复修饰和低相关信息，在不删减核心经历与真实数据的前提下精简压缩篇幅，使其自然控制在 A4 1 页内，并调用正文工具生成 Diff 变更提案供我确认。`
+    setMobileTab('chat')
+    void handleSendChatMessage(prompt)
+  }
 
   function handleInlineAskAction(
     quote: SelectedResumeQuote,
@@ -922,6 +947,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onQuoteSelection={handleQuoteSelection}
             onSectionAction={handleSectionAction}
             onInlineAskAction={handleInlineAskAction}
+            onCompressToOnePage={handleCompressToOnePage}
           />
         </div>
       </div>

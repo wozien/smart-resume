@@ -18,6 +18,7 @@ import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AppFrame, AppFrameNavButtons } from '@/components/app-frame'
 import { BrandMark } from '@/components/brand-logo'
+import { ImportResumeDialog } from '@/components/import-resume-dialog'
 import { api } from '@/lib/api'
 import { UNNAMED_TITLE } from '@/lib/constants'
 import { setPendingPrompt } from '@/lib/pending-prompt'
@@ -48,11 +49,11 @@ const QUICK_PROMPTS = [
 export default function AppShell() {
   const router = useRouter()
   const queryClient = useQueryClient()
-  const fileRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [draft, setDraft] = useState('')
+  const [importOpen, setImportOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<
-    'prompt' | 'import' | 'blank' | 'overview' | null
+    'prompt' | 'blank' | 'overview' | null
   >(null)
 
   const modelConfig = useQuery({
@@ -113,21 +114,6 @@ export default function AppShell() {
     })
   }
 
-  async function onPickFile(file: File) {
-    if (!file.name.toLowerCase().endsWith('.md')) {
-      toast.warning('只支持 Markdown（.md）文件')
-      return
-    }
-    setPendingAction('import')
-    try {
-      const body = await file.text()
-      create.mutate({ filename: file.name, body })
-    } catch {
-      setPendingAction(null)
-      toast.error('读取文件失败')
-    }
-  }
-
   function handleCreateBlank() {
     if (create.isPending) return
     setPendingAction('blank')
@@ -175,17 +161,7 @@ export default function AppShell() {
           ) : null}
         </header>
 
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".md,text/markdown"
-          className="hidden"
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            event.target.value = ''
-            if (file) void onPickFile(file)
-          }}
-        />
+        <ImportResumeDialog open={importOpen} onOpenChange={setImportOpen} />
 
         {/* 元宝风格居中欢迎区 */}
         <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-6 sm:px-8">
@@ -243,11 +219,11 @@ export default function AppShell() {
               <button
                 type="button"
                 disabled={create.isPending}
-                onClick={() => fileRef.current?.click()}
+                onClick={() => setImportOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#E7E9F3] bg-white px-4 py-2 text-[13px] font-medium text-[#5A6ACF] shadow-[0_1px_2px_rgba(20,21,43,.03)] transition-all hover:border-[#5A6ACF]/40 hover:bg-[#EEF0FF]/70 disabled:opacity-50"
               >
                 <Upload className="size-3.5" />
-                <span>导入本地 Markdown 简历进行润色 &gt;</span>
+                <span>导入 PDF / Word / Markdown 或粘贴旧简历 &gt;</span>
               </button>
             </div>
 
@@ -309,15 +285,11 @@ export default function AppShell() {
                     <button
                       type="button"
                       disabled={create.isPending}
-                      onClick={() => fileRef.current?.click()}
+                      onClick={() => setImportOpen(true)}
                       className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[#E7E9F3] bg-[#F6F7FB] px-3 text-[12px] font-medium text-[#565A78] transition-colors hover:bg-[#EEF0FF] hover:text-[#5A6ACF] disabled:opacity-50"
                     >
-                      {pendingAction === 'import' ? (
-                        <Loader2 className="size-3.5 animate-spin text-[#5A6ACF]" />
-                      ) : (
-                        <Upload className="size-3.5" />
-                      )}
-                      导入 Markdown
+                      <Upload className="size-3.5" />
+                      导入简历
                     </button>
 
                     <button
@@ -367,11 +339,9 @@ export default function AppShell() {
                 <span>
                   {pendingAction === 'overview'
                     ? '正在从「简历概况」复制并初始化新简历…'
-                    : pendingAction === 'import'
-                      ? '正在导入简历并初始化工作台…'
-                      : pendingAction === 'blank'
-                        ? '正在创建空白简历工作台…'
-                        : '正在创建简历并进入 Agent 对话…'}
+                    : pendingAction === 'blank'
+                      ? '正在创建空白简历工作台…'
+                      : '正在创建简历并进入 Agent 对话…'}
                 </span>
               </div>
             ) : (

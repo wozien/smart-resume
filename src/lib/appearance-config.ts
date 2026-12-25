@@ -6,21 +6,36 @@
  * 不走服务端持久化。
  */
 import { useSyncExternalStore } from 'react'
+import {
+  DEFAULT_PREVIEW_STYLE,
+  PREVIEW_FONT_FAMILIES,
+  PREVIEW_LETTER_SPACINGS,
+  PREVIEW_SECTION_GAPS,
+  RESUME_ACCENT_PALETTES,
+  normalizePreviewStyle,
+  type PreviewFontFamily,
+  type PreviewLetterSpacing,
+  type PreviewSectionGap,
+  type PreviewStyleConfig,
+  type ResumeAccentTheme,
+} from '@/lib/resume-style'
 
-export type ResumeAccentTheme = 'indigo' | 'slate' | 'emerald' | 'rose' | 'amber'
-export type PreviewFontFamily = 'sans' | 'serif' | 'mono'
-export type PreviewSectionGap = 'compact' | 'normal' | 'relaxed'
-export type PreviewLetterSpacing = 'normal' | 'wide' | 'wider'
+export {
+  DEFAULT_PREVIEW_STYLE,
+  PREVIEW_FONT_FAMILIES,
+  PREVIEW_LETTER_SPACINGS,
+  PREVIEW_SECTION_GAPS,
+  RESUME_ACCENT_PALETTES,
+  type PreviewFontFamily,
+  type PreviewLetterSpacing,
+  type PreviewSectionGap,
+  type PreviewStyleConfig,
+  type ResumeAccentTheme,
+}
+
 export type EditorColorTheme = 'auto' | 'light' | 'dark'
 
-export type AppearanceConfig = {
-  // 简历预览与排版外观
-  accentTheme: ResumeAccentTheme
-  previewFontFamily: PreviewFontFamily
-  previewFontSize: number // 12 | 13 | 14 | 15
-  previewLineHeight: number // 1.45 | 1.65 | 1.85
-  previewLetterSpacing: PreviewLetterSpacing
-  previewSectionGap: PreviewSectionGap
+export type AppearanceConfig = PreviewStyleConfig & {
   // Markdown 源码编辑器外观
   editorTheme: EditorColorTheme
   editorFontSize: number // 12 | 13 | 14 | 15 | 16
@@ -31,90 +46,13 @@ export type AppearanceConfig = {
 }
 
 export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
-  accentTheme: 'indigo',
-  previewFontFamily: 'sans',
-  previewFontSize: 13,
-  previewLineHeight: 1.65,
-  previewLetterSpacing: 'normal',
-  previewSectionGap: 'normal',
+  ...DEFAULT_PREVIEW_STYLE,
   editorTheme: 'auto',
   editorFontSize: 13,
   editorLineHeight: 1.7,
   editorLetterSpacing: 0,
   editorLineNumbers: true,
   editorWordWrap: true,
-}
-
-export const RESUME_ACCENT_PALETTES: Record<
-  ResumeAccentTheme,
-  { label: string; primary: string; softBg: string; border: string }
-> = {
-  indigo: {
-    label: '经典靛蓝',
-    primary: '#5A6ACF',
-    softBg: '#EEF0FF',
-    border: '#D8DCFF',
-  },
-  slate: {
-    label: '商务深灰',
-    primary: '#334155',
-    softBg: '#F1F5F9',
-    border: '#CBD5E1',
-  },
-  emerald: {
-    label: '松石翠绿',
-    primary: '#0D9488',
-    softBg: '#CCFBF1',
-    border: '#99F6E4',
-  },
-  rose: {
-    label: '典雅绯红',
-    primary: '#E11D48',
-    softBg: '#FFE4E6',
-    border: '#FECDD3',
-  },
-  amber: {
-    label: '暖金琥珀',
-    primary: '#D97706',
-    softBg: '#FEF3C7',
-    border: '#FDE68A',
-  },
-}
-
-export const PREVIEW_FONT_FAMILIES: Record<
-  PreviewFontFamily,
-  { label: string; css: string }
-> = {
-  sans: {
-    label: '现代无衬线',
-    css: 'Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
-  },
-  serif: {
-    label: '经典衬线体',
-    css: '"Noto Serif SC", "Songti SC", "SimSun", Georgia, serif',
-  },
-  mono: {
-    label: '等宽技术体',
-    css: 'var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-  },
-}
-
-export const PREVIEW_LETTER_SPACINGS: Record<
-  PreviewLetterSpacing,
-  { label: string; css: string }
-> = {
-  normal: { label: '标准', css: '0em' },
-  wide: { label: '舒展', css: '0.025em' },
-  wider: { label: '宽松', css: '0.05em' },
-}
-
-export const PREVIEW_SECTION_GAPS: Record<
-  PreviewSectionGap,
-  { label: string; px: number }
-> = {
-  compact: { label: '紧凑', px: 12 },
-  normal: { label: '标准', px: 18 },
-  relaxed: { label: '宽松', px: 24 },
 }
 
 const STORAGE_KEY = 'smart-resume-appearance-v1'
@@ -129,37 +67,7 @@ function loadFromStorage(): AppearanceConfig {
     const parsed = JSON.parse(raw) as Partial<AppearanceConfig>
     // 逐字段做枚举与数值范围校验，防止旧版本脏数据导致样式异常
     return {
-      accentTheme:
-        parsed.accentTheme && parsed.accentTheme in RESUME_ACCENT_PALETTES
-          ? parsed.accentTheme
-          : DEFAULT_APPEARANCE_CONFIG.accentTheme,
-      previewFontFamily:
-        parsed.previewFontFamily &&
-        parsed.previewFontFamily in PREVIEW_FONT_FAMILIES
-          ? parsed.previewFontFamily
-          : DEFAULT_APPEARANCE_CONFIG.previewFontFamily,
-      previewFontSize:
-        typeof parsed.previewFontSize === 'number' &&
-        parsed.previewFontSize >= 11 &&
-        parsed.previewFontSize <= 18
-          ? parsed.previewFontSize
-          : DEFAULT_APPEARANCE_CONFIG.previewFontSize,
-      previewLineHeight:
-        typeof parsed.previewLineHeight === 'number' &&
-        parsed.previewLineHeight >= 1.2 &&
-        parsed.previewLineHeight <= 2.2
-          ? parsed.previewLineHeight
-          : DEFAULT_APPEARANCE_CONFIG.previewLineHeight,
-      previewLetterSpacing:
-        parsed.previewLetterSpacing &&
-        parsed.previewLetterSpacing in PREVIEW_LETTER_SPACINGS
-          ? parsed.previewLetterSpacing
-          : DEFAULT_APPEARANCE_CONFIG.previewLetterSpacing,
-      previewSectionGap:
-        parsed.previewSectionGap &&
-        parsed.previewSectionGap in PREVIEW_SECTION_GAPS
-          ? parsed.previewSectionGap
-          : DEFAULT_APPEARANCE_CONFIG.previewSectionGap,
+      ...normalizePreviewStyle(parsed),
       editorTheme:
         parsed.editorTheme === 'auto' ||
         parsed.editorTheme === 'light' ||

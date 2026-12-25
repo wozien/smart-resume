@@ -6,6 +6,10 @@ import { DEFAULT_TEMPLATE_ID, TEMPLATE_IDS, type TemplateId } from '@/lib/consta
 import { buildDocx } from '@/lib/export-docx'
 import { buildPdf } from '@/lib/export-pdf'
 import { requireUser } from '@/lib/require-user'
+import {
+  normalizePreviewStyle,
+  type PreviewStyleConfig,
+} from '@/lib/resume-style'
 
 type Ctx = { params: Promise<{ id: string }> }
 
@@ -18,9 +22,13 @@ export async function POST(request: Request, ctx: Ctx) {
   if (error) return error
   const { id } = await ctx.params
 
-  let payload: { format?: string; templateId?: string }
+  let payload: {
+    format?: string
+    templateId?: string
+    style?: Partial<PreviewStyleConfig>
+  }
   try {
-    payload = (await request.json()) as { format?: string; templateId?: string }
+    payload = (await request.json()) as typeof payload
   } catch {
     return NextResponse.json({ error: '请求格式无效' }, { status: 400 })
   }
@@ -40,6 +48,9 @@ export async function POST(request: Request, ctx: Ctx) {
   }
 
   const templateId = asTemplateId(payload.templateId ?? row.lastTemplateId)
+  // 随请求归一化前端预览外观配置，确保导出的 PDF / Word 与网页所见一致
+  const style = normalizePreviewStyle(payload.style)
+  const encodedTitle = encodeURIComponent((row.title || 'resume').trim() || 'resume')
 
   try {
     await db
@@ -48,21 +59,21 @@ export async function POST(request: Request, ctx: Ctx) {
       .where(eq(resumes.id, id))
 
     if (format === 'docx') {
-      const buffer = await buildDocx(row.body, templateId)
+      const buffer = await buildDocx(row.body, templateId, style)
       return new NextResponse(new Uint8Array(buffer), {
         headers: {
           'Content-Type':
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'Content-Disposition': `attachment; filename="resume.docx"`,
+          'Content-Disposition': `attachment; filename="resume.docx"; filename*=UTF-8''${encodedTitle}.docx`,
         },
       })
     }
 
-    const pdf = await buildPdf(row.body, templateId)
+    const pdf = await buildPdf(row.body, templateId, style)
     return new NextResponse(Buffer.from(pdf), {
       headers: {
         'Content-Type': 'application/pdf',
-        'Content-Disposition': `attachment; filename="resume.pdf"`,
+        'Content-Disposition': `attachment; filename="resume.pdf"; filename*=UTF-8''${encodedTitle}.pdf`,
       },
     })
   } catch (err) {

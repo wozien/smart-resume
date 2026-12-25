@@ -22,9 +22,10 @@ import {
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useTheme } from 'next-themes'
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { BrandMark } from '@/components/brand-logo'
+import { ImportResumeDialog } from '@/components/import-resume-dialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -130,11 +131,11 @@ function SidebarNav({
   const pathname = usePathname()
   const router = useRouter()
   const queryClient = useQueryClient()
-  const fileRef = useRef<HTMLInputElement>(null)
   const [pendingDelete, setPendingDelete] = useState<ResumeListItem | null>(null)
-  const [creatingMode, setCreatingMode] = useState<
-    'new' | 'overview' | 'import' | null
-  >(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [creatingMode, setCreatingMode] = useState<'new' | 'overview' | null>(
+    null,
+  )
   const [popoverOpen, setPopoverOpen] = useState(false)
   const { theme, setTheme } = useTheme()
   const { data: session } = authClient.useSession()
@@ -204,21 +205,6 @@ function SidebarNav({
     create.mutate({ fromOverview: true })
   }
 
-  async function handlePickFile(file: File) {
-    if (!file.name.toLowerCase().endsWith('.md')) {
-      toast.warning('只支持 Markdown（.md）文件')
-      return
-    }
-    setCreatingMode('import')
-    try {
-      const body = await file.text()
-      create.mutate({ filename: file.name, body })
-    } catch {
-      setCreatingMode(null)
-      toast.error('读取文件失败')
-    }
-  }
-
   async function signOut() {
     setPopoverOpen(false)
     await authClient.signOut()
@@ -259,16 +245,10 @@ function SidebarNav({
         )}
       </Link>
 
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".md,text/markdown"
-        className="hidden"
-        onChange={(event) => {
-          const file = event.target.files?.[0]
-          event.target.value = ''
-          if (file) void handlePickFile(file)
-        }}
+      <ImportResumeDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={onNavigate}
       />
 
       {/* 我的简历标题行 + 右侧新建与导入按钮 */}
@@ -329,20 +309,16 @@ function SidebarNav({
                   variant="ghost"
                   size="icon"
                   className="size-9 rounded-lg text-[#565A78] hover:bg-[#F6F7FB] hover:text-[#14152B]"
-                  onClick={() => fileRef.current?.click()}
+                  onClick={() => setImportOpen(true)}
                   disabled={create.isPending}
-                  aria-label="导入 Markdown"
+                  aria-label="导入简历"
                 />
               }
             >
-              {creatingMode === 'import' ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : (
-                <Upload className="size-4" />
-              )}
+              <Upload className="size-4" />
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8}>
-              导入 Markdown
+              导入简历（PDF / Word / Markdown / 粘贴）
             </TooltipContent>
           </Tooltip>
         </div>
@@ -382,22 +358,18 @@ function SidebarNav({
                   render={
                     <button
                       type="button"
-                      onClick={() => fileRef.current?.click()}
+                      onClick={() => setImportOpen(true)}
                       disabled={create.isPending}
-                      aria-label="导入 Markdown"
+                      aria-label="导入简历"
                       className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] font-medium text-[#565A78] transition-colors hover:bg-[#F6F7FB] hover:text-[#14152B] disabled:opacity-50"
                     />
                   }
                 >
-                  {creatingMode === 'import' ? (
-                    <Loader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <Upload className="size-3.5" />
-                  )}
+                  <Upload className="size-3.5" />
                   <span>导入</span>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={6}>
-                  导入本地 Markdown (.md) 简历
+                  导入 PDF / Word (.docx) / Markdown 或粘贴纯文本
                 </TooltipContent>
               </Tooltip>
             </div>

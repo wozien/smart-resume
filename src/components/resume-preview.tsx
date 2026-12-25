@@ -1,6 +1,6 @@
 'use client'
 
-import { Code2, FileText, Loader2, Sparkles } from 'lucide-react'
+import { Code2, FileText, Loader2, Minimize2, Sparkles } from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -226,6 +226,11 @@ function isNodeInsideToolbar(node: Node | null): boolean {
   return false
 }
 
+// A4 印刷可打印区域高宽比：(841.89 - 92) / (595.28 - 92) ≈ 1.49
+const A4_PRINTABLE_RATIO = 1.49
+// 右栏拖窄时网页字号不会同步缩小，用最小参考宽避免误报超页
+const MIN_A4_MEASURE_WIDTH = 580
+
 export function ResumePreview({
   body,
   templateId,
@@ -236,6 +241,7 @@ export function ResumePreview({
   onSectionAction,
   onInlineAskAction,
   onQuoteToChat,
+  onCompressToOnePage,
 }: {
   body: string
   templateId: TemplateId
@@ -246,6 +252,7 @@ export function ResumePreview({
   onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void
   onInlineAskAction?: (quote: SelectedResumeQuote, instruction: string) => void
   onQuoteToChat?: (quote: SelectedResumeQuote) => void
+  onCompressToOnePage?: (estimatedPages: number) => void
 }) {
   const appearance = useAppearanceConfig()
   const accent = RESUME_ACCENT_PALETTES[appearance.accentTheme]
@@ -259,11 +266,73 @@ export function ResumePreview({
   const customOpenRef = useRef(false)
   const [floating, setFloating] = useState<FloatingSelection | null>(null)
   const [customOpen, setCustomOpen] = useState(false)
+  const [sheetMetrics, setSheetMetrics] = useState<{
+    width: number
+    height: number
+  } | null>(null)
 
   const isStreamingPreview = Boolean(streamingDraft)
   const displayedBody = streamingDraft ? streamingDraft.body : body
   const copilotEnabled =
     !isStreamingPreview && !aiSyncing && Boolean(displayedBody.trim())
+
+  const hasBodyContent = displayedBody.trim().length > 0
+
+  // 实时监测预览正文区域的渲染宽高，估算 A4 纸张页数并计算分页虚线位置
+  useEffect(() => {
+    const el = previewBodyRef.current
+    if (!el || !hasBodyContent) return
+    const measure = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        setSheetMetrics({ width: rect.width, height: rect.height })
+      }
+    }
+    const frame = requestAnimationFrame(measure)
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [
+    hasBodyContent,
+    displayedBody,
+    templateId,
+    appearance.previewFontFamily,
+    appearance.previewFontSize,
+    appearance.previewLineHeight,
+    appearance.previewLetterSpacing,
+    appearance.previewSectionGap,
+  ])
+
+  const activeSheetMetrics = hasBodyContent ? sheetMetrics : null
+  const pageHeightPx = activeSheetMetrics
+    ? Math.round(
+        Math.max(activeSheetMetrics.width, MIN_A4_MEASURE_WIDTH) *
+          A4_PRINTABLE_RATIO,
+      )
+    : 0
+  const rawPages =
+    activeSheetMetrics && pageHeightPx > 0
+      ? activeSheetMetrics.height / pageHeightPx
+      : 0
+  const estimatedPages =
+    rawPages > 0 ? Math.max(0.1, Number(rawPages.toFixed(1))) : null
+  // 预留 2% 容差，避免刚好贴近 1 页底部时误报超页
+  const exceedsOnePage = rawPages > 1.02
+  const pageBreakOffsets =
+    activeSheetMetrics && pageHeightPx > 0 && exceedsOnePage
+      ? Array.from(
+          {
+            length: Math.min(
+              8,
+              Math.floor((activeSheetMetrics.height - 16) / pageHeightPx),
+            ),
+          },
+          (_, idx) => (idx + 1) * pageHeightPx,
+        )
+      : []
 
   const closeFloating = useCallback(() => {
     customOpenRef.current = false
@@ -400,6 +469,7 @@ export function ResumePreview({
         ref={previewBodyRef}
         onMouseUp={() => requestAnimationFrame(capturePreviewSelection)}
         onKeyUp={() => requestAnimationFrame(capturePreviewSelection)}
+        className="relative"
       >
         <PreviewBody
           body={displayedBody}
@@ -408,6 +478,23 @@ export function ResumePreview({
           copilotDisabled={copilotDisabled}
           onSectionAction={onSectionAction}
         />
+
+        {/* A4 分页虚线提示叠加层（不阻挡文字划选与点击） */}
+        {pageBreakOffsets.map((offsetTop, index) => (
+          <div
+            key={offsetTop}
+            aria-hidden
+            style={{ top: offsetTop }}
+            className="pointer-events-none absolute right-0 left-0 z-10 flex items-center"
+          >
+            <div className="h-px flex-1 border-t border-dashed border-[#F79009]/70" />
+            <span className="mx-2 rounded-full border border-[#F79009]/40 bg-[#FFFAEB] px-2 py-0.5 text-[10px] font-semibold text-[#B54708] shadow-2xs dark:border-[#9A3412] dark:bg-[#431407] dark:text-[#FDBA74]">
+              第 {index + 1} 页结束 · A4 分页线
+            </span>
+            <div className="h-px flex-1 border-t border-dashed border-[#F79009]/70" />
+          </div>
+        ))}
+
         {isStreamingPreview ? (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-dashed border-[#5A6ACF]/35 bg-[#EEF0FF]/55 px-3 py-2 text-[12px] font-medium text-[#5A6ACF] dark:border-[#6366F1]/40 dark:bg-[#1E2436] dark:text-[#A5B4FC]">
             <Loader2 className="size-3.5 shrink-0 animate-spin" />
@@ -439,7 +526,7 @@ export function ResumePreview({
       )}
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span
             className={cn(
               'size-2 rounded-full',
@@ -450,6 +537,18 @@ export function ResumePreview({
           <p className="text-[11px] font-bold tracking-[0.08em] text-[#8C8FA8] uppercase">
             {templateId === 'double' ? '双栏排版预览' : '单栏排版预览'}
           </p>
+          {estimatedPages !== null ? (
+            <span
+              className={cn(
+                'inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-semibold',
+                exceedsOnePage
+                  ? 'border-[#F79009]/35 bg-[#FFFAEB] text-[#B54708] dark:border-[#9A3412] dark:bg-[#431407] dark:text-[#FDBA74]'
+                  : 'border-[#A6F4C5] bg-[#ECFDF3] text-[#027A48] dark:border-[#166534] dark:bg-[#052E16] dark:text-[#86EFAC]',
+              )}
+            >
+              A4 · 当前约 {estimatedPages.toFixed(1)} 页
+            </span>
+          ) : null}
         </div>
 
         {isStreamingPreview && streamingLabel ? (
@@ -473,6 +572,27 @@ export function ResumePreview({
           </span>
         ) : null}
       </div>
+
+      {/* 超出 A4 一页纸时展示一键智能压缩引导条 */}
+      {exceedsOnePage &&
+      estimatedPages !== null &&
+      copilotEnabled &&
+      onCompressToOnePage ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F79009]/30 bg-[#FFFAEB]/80 px-3 py-2 text-[12px] text-[#B54708] dark:border-[#9A3412] dark:bg-[#431407]/60 dark:text-[#FDBA74]">
+          <span>
+            当前内容按 A4 排版约占 <strong>{estimatedPages.toFixed(1)} 页</strong>，超出常见一页纸投递建议
+          </span>
+          <button
+            type="button"
+            disabled={copilotDisabled}
+            onClick={() => onCompressToOnePage(estimatedPages)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#5A6ACF] px-2.5 py-1 text-[11.5px] font-semibold text-white transition-colors hover:bg-[#4f5dbb] disabled:opacity-45"
+          >
+            <Minimize2 className="size-3" />
+            <span>帮我智能压缩到 1 页内</span>
+          </button>
+        </div>
+      ) : null}
 
       {inner}
 

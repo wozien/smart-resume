@@ -137,6 +137,7 @@ export function ResumeArtifactPane({
   onQuoteSelection,
   onSectionAction,
   onInlineAskAction,
+  onCompressToOnePage,
 }: {
   mode: ArtifactMode;
   onModeChange: (mode: ArtifactMode) => void;
@@ -165,6 +166,7 @@ export function ResumeArtifactPane({
   onQuoteSelection: (quote: SelectedResumeQuote) => void;
   onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void;
   onInlineAskAction?: (quote: SelectedResumeQuote, instruction: string) => void;
+  onCompressToOnePage?: (estimatedPages: number) => void;
 }) {
   const [editorSelection, setEditorSelection] =
     useState<SelectedResumeQuote | null>(null);
@@ -309,53 +311,76 @@ export function ResumeArtifactPane({
             ) : null}
           </Button>
 
-          {/* 导出 PDF / Word 下拉菜单 */}
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
+          {/* 导出 PDF / Word 下拉菜单（正文为空时置灰并通过 Tooltip 提示原因） */}
+          {emptyBody ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<span className="inline-flex cursor-not-allowed" />}
+              >
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={exportingFormat !== null || emptyBody}
-                  title={emptyBody ? "正文为空，暂不可导出" : "导出 PDF 或 Word"}
-                  className="h-8 gap-1 rounded-lg bg-white px-2.5 text-[12px]"
-                />
-              }
-            >
-              {exportingFormat !== null ? (
-                <>
-                  <Loader2 className="size-3.5 animate-spin text-[#5A6ACF]" />
-                  <span>导出中…</span>
-                </>
-              ) : (
-                <>
+                  disabled
+                  aria-label="正文为空，暂不可导出"
+                  className="pointer-events-none h-8 gap-1 rounded-lg bg-white px-2.5 text-[12px]"
+                >
                   <Download className="size-3.5" />
                   <span>导出</span>
                   <ChevronDown className="size-3 text-[#8C8FA8]" />
-                </>
-              )}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              sideOffset={6}
-              className="w-40 rounded-xl border border-[#E7E9F3] bg-white p-1 shadow-lg"
-            >
-              <DropdownMenuItem
-                onClick={() => onExport("pdf")}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[#14152B]"
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" sideOffset={6}>
+                正文为空，请先撰写或导入内容后再导出
+              </TooltipContent>
+            </Tooltip>
+          ) : (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={exportingFormat !== null}
+                    title="导出 PDF 或 Word"
+                    className="h-8 gap-1 rounded-lg bg-white px-2.5 text-[12px]"
+                  />
+                }
               >
-                <FileText className="size-3.5 text-[#5A6ACF]" />
-                导出 PDF (.pdf)
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={() => onExport("docx")}
-                className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[#14152B]"
+                {exportingFormat !== null ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin text-[#5A6ACF]" />
+                    <span>导出中…</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="size-3.5" />
+                    <span>导出</span>
+                    <ChevronDown className="size-3 text-[#8C8FA8]" />
+                  </>
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                sideOffset={6}
+                className="w-40 rounded-xl border border-[#E7E9F3] bg-white p-1 shadow-lg"
               >
-                <FileCode2 className="size-3.5 text-[#5A6ACF]" />
-                导出 Word (.docx)
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+                <DropdownMenuItem
+                  onClick={() => onExport("pdf")}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[#14152B]"
+                >
+                  <FileText className="size-3.5 text-[#5A6ACF]" />
+                  导出 PDF (.pdf)
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => onExport("docx")}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[#14152B]"
+                >
+                  <FileCode2 className="size-3.5 text-[#5A6ACF]" />
+                  导出 Word (.docx)
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
         </div>
       </header>
 
@@ -436,6 +461,7 @@ export function ResumeArtifactPane({
             onSectionAction={onSectionAction}
             onInlineAskAction={onInlineAskAction}
             onQuoteToChat={onQuoteSelection}
+            onCompressToOnePage={onCompressToOnePage}
           />
         </div>
       ) : (
