@@ -3,6 +3,7 @@
 import {
   ArrowUp,
   BookUser,
+  Eraser,
   MessageSquareQuote,
   Square,
   Target,
@@ -46,6 +47,8 @@ export function ChatComposerBar({
   hasTargetJd,
   jdScore,
   onOpenJdPanel,
+  canClearMessages,
+  onRequestClearMessages,
   onSend,
   onSubmitComposer,
   onStop,
@@ -66,6 +69,8 @@ export function ChatComposerBar({
   hasTargetJd: boolean
   jdScore: number | null
   onOpenJdPanel: () => void
+  canClearMessages: boolean
+  onRequestClearMessages: () => void
   onSend: (text: string, overrideIncludeOverview?: boolean) => void
   onSubmitComposer: () => void
   onStop: () => void
@@ -254,32 +259,56 @@ export function ChatComposerBar({
               </button>
             </div>
 
-            {busy ? (
-              <button
-                type="button"
-                onClick={onStop}
-                aria-label="停止生成"
-                title="停止生成"
-                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#F04438]/35 bg-[#FEF3F2] px-3 text-[12px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] dark:border-[#7F1D1D] dark:bg-[#450A0A] dark:text-[#FCA5A5]"
-              >
-                <Square className="size-3 fill-current" />
-                <span>停止</span>
-              </button>
-            ) : (
-              <button
-                type="submit"
-                disabled={!configured || !draftHasText}
-                aria-label="发送消息"
-                className={cn(
-                  'flex size-8 shrink-0 items-center justify-center rounded-full transition-all',
-                  configured && draftHasText
-                    ? 'bg-[#5A6ACF] text-white shadow-xs hover:bg-[#4f5dbb]'
-                    : 'bg-[#EEF0F5] text-[#8C8FA8]',
-                )}
-              >
-                <ArrowUp className="size-4" />
-              </button>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {/* 清空对话（保留正文）：置于发送按钮左侧，方便随时重置对话上下文 */}
+              {canClearMessages ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={onRequestClearMessages}
+                        aria-label="清空对话（保留正文）"
+                        className="flex size-8 shrink-0 items-center justify-center rounded-full text-[#8C8FA8] transition-colors hover:bg-[#FEF3F2] hover:text-[#B42318] disabled:opacity-45"
+                      />
+                    }
+                  >
+                    <Eraser className="size-4" />
+                  </TooltipTrigger>
+                  <TooltipContent side="top" sideOffset={6}>
+                    清空对话（保留正文）
+                  </TooltipContent>
+                </Tooltip>
+              ) : null}
+
+              {busy ? (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  aria-label="停止生成"
+                  title="停止生成"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#F04438]/35 bg-[#FEF3F2] px-3 text-[12px] font-semibold text-[#B42318] transition-colors hover:bg-[#FEE4E2] dark:border-[#7F1D1D] dark:bg-[#450A0A] dark:text-[#FCA5A5]"
+                >
+                  <Square className="size-3 fill-current" />
+                  <span>停止</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!configured || !draftHasText}
+                  aria-label="发送消息"
+                  className={cn(
+                    'flex size-8 shrink-0 items-center justify-center rounded-full transition-all',
+                    configured && draftHasText
+                      ? 'bg-[#5A6ACF] text-white shadow-xs hover:bg-[#4f5dbb]'
+                      : 'bg-[#EEF0F5] text-[#8C8FA8]',
+                  )}
+                >
+                  <ArrowUp className="size-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </form>

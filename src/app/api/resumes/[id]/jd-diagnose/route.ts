@@ -8,8 +8,9 @@ import { generateText } from 'ai'
 import { and, eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { getDb } from '@/db'
-import { modelConfigs, resumes } from '@/db/schema'
+import { resumes } from '@/db/schema'
 import { decryptSecret } from '@/lib/crypto-secret'
+import { loadActiveModelConfig } from '@/lib/load-model-config'
 import { requireUser } from '@/lib/require-user'
 import {
   buildJdDiagnosisPrompt,
@@ -70,11 +71,7 @@ export async function POST(request: Request, ctx: Ctx) {
     )
   }
 
-  const [config] = await db
-    .select()
-    .from(modelConfigs)
-    .where(eq(modelConfigs.userId, user.id))
-    .limit(1)
+  const config = await loadActiveModelConfig(user.id)
   if (!config) {
     return NextResponse.json(
       { error: '请先在设置中配置模型密钥后再执行 JD 诊断' },

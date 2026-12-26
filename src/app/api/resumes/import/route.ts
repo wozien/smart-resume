@@ -4,16 +4,16 @@
  * Markdown 直接落库；非 Markdown 格式提取纯文本后，已配模型时交由 Agent 清洗为 5 章节 Markdown，
  * 未配模型时兜底写入源码区避免数据丢失。
  */
-import { eq } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { getDb } from '@/db'
-import { modelConfigs, resumeRevisions, resumes } from '@/db/schema'
+import { resumeRevisions, resumes } from '@/db/schema'
 import { DEFAULT_TEMPLATE_ID, UNNAMED_TITLE } from '@/lib/constants'
 import {
   buildImportCleanupPrompt,
   cleanExtractedResumeText,
   extractResumeFromFile,
 } from '@/lib/import-resume'
+import { loadActiveModelConfig } from '@/lib/load-model-config'
 import { requireUser } from '@/lib/require-user'
 
 export async function POST(request: Request) {
@@ -113,11 +113,7 @@ export async function POST(request: Request) {
   }
 
   // 检查用户是否已配置 BYOK 模型：已配置则走 AI 清洗整理流，未配置则直接保存提取文本到源码区兜底
-  const [config] = await db
-    .select({ userId: modelConfigs.userId })
-    .from(modelConfigs)
-    .where(eq(modelConfigs.userId, user.id))
-    .limit(1)
+  const config = await loadActiveModelConfig(user.id)
   const modelConfigured = Boolean(config)
 
   const initialBody = modelConfigured ? '' : extractedText

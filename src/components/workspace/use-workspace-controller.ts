@@ -260,6 +260,20 @@ export function useWorkspaceController(id: string, detail: ResumeDetail) {
     )
   }
 
+  async function handleClearMessages() {
+    if (chatBusy) return
+    try {
+      await api(`/api/resumes/${id}/messages`, { method: 'DELETE' })
+      chat.clearError()
+      chat.setMessages([])
+      setQuotedSelections([])
+      void queryClient.invalidateQueries({ queryKey: ['resume', id] })
+      toast.success('已清空历史对话，简历正文已完整保留')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '清空对话失败')
+    }
+  }
+
   const resolveProposal = useMutation({
     mutationFn: (
       payload:
@@ -580,6 +594,7 @@ export function useWorkspaceController(id: string, detail: ResumeDetail) {
     handleStopChat,
     handleRegenerateMessage,
     handleEditAndResendMessage,
+    handleClearMessages,
     handleRegenerateProposalOnLatest,
     saveTitle,
     changeTemplate,

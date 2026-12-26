@@ -1,4 +1,13 @@
-import { boolean, index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
+import { sql } from 'drizzle-orm'
+import {
+  boolean,
+  index,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core'
 import type {
   PersistedResumeToolPart,
   ResumeJdDiagnosis,
@@ -74,17 +83,33 @@ export const verification = pgTable('verification', {
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).defaultNow(),
 })
 
-export const modelConfigs = pgTable('model_configs', {
-  userId: text('user_id')
-    .primaryKey()
-    .references(() => user.id, { onDelete: 'cascade' }),
-  apiKeyEncrypted: text('api_key_encrypted').notNull(),
-  baseUrl: text('base_url'),
-  modelName: text('model_name').notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' })
-    .notNull()
-    .defaultNow(),
-})
+export const modelConfigs = pgTable(
+  'model_configs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    label: text('label').notNull().default(''),
+    apiKeyEncrypted: text('api_key_encrypted').notNull(),
+    baseUrl: text('base_url'),
+    modelName: text('model_name').notNull(),
+    isDefault: boolean('is_default').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('model_configs_user_idx').on(table.userId),
+    // 数据库层部分唯一索引：兜底保证同一用户至多只有一条默认启用的模型配置
+    uniqueIndex('model_configs_user_default_uidx')
+      .on(table.userId)
+      .where(sql`${table.isDefault} = true`),
+  ],
+)
 
 export const resumeOverviews = pgTable('resume_overviews', {
   userId: text('user_id')

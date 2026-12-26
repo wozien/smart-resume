@@ -1,7 +1,7 @@
 'use client'
 
 import type { ChatStatus, UIMessage } from 'ai'
-import { PanelRightClose, PanelRightOpen } from 'lucide-react'
+import { Loader2, PanelRightClose, PanelRightOpen } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
@@ -11,6 +11,14 @@ import type { ChatQuoteComposerHandle } from '@/components/agent-chat/chat-quote
 import { InterviewProgressBar } from '@/components/agent-chat/interview-progress-bar'
 import { AppFrameNavButtons } from '@/components/app-frame'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import {
   Tooltip,
@@ -45,6 +53,7 @@ export function AgentChatPane({
   onStop,
   onRegenerate,
   onEditMessage,
+  onClearMessages,
   rightPaneOpen,
   onToggleRightPane,
   mobileTab,
@@ -81,6 +90,7 @@ export function AgentChatPane({
   onStop: () => void
   onRegenerate: (messageId?: string) => void
   onEditMessage: (messageId: string, nextText: string) => void
+  onClearMessages: () => Promise<void> | void
   rightPaneOpen: boolean
   onToggleRightPane: () => void
   mobileTab: 'chat' | 'artifact'
@@ -106,6 +116,8 @@ export function AgentChatPane({
   const router = useRouter()
   const [draftHasText, setDraftHasText] = useState(false)
   const [attachOverview, setAttachOverview] = useState(false)
+  const [clearDialogOpen, setClearDialogOpen] = useState(false)
+  const [clearingMessages, setClearingMessages] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const composerRef = useRef<ChatQuoteComposerHandle>(null)
   const appliedPrefillIdRef = useRef<number | null>(null)
@@ -325,12 +337,58 @@ export function AgentChatPane({
         hasTargetJd={hasTargetJd}
         jdScore={jdScore}
         onOpenJdPanel={onOpenJdPanel}
+        canClearMessages={messages.length > 0}
+        onRequestClearMessages={() => setClearDialogOpen(true)}
         onSend={(text, overrideIncludeOverview) =>
           handleSend(text, overrideIncludeOverview)
         }
         onSubmitComposer={handleSubmitComposer}
         onStop={onStop}
       />
+
+      {/* 清空对话确认弹窗 */}
+      <Dialog
+        open={clearDialogOpen}
+        onOpenChange={(open) => !clearingMessages && setClearDialogOpen(open)}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>清空历史对话（保留正文）？</DialogTitle>
+            <DialogDescription>
+              这会删除当前简历下的全部 AI 对话记录，方便你清理过时上下文并开启新一轮独立润色。右侧的简历正文、目标 JD 与修订历史均会完整保留。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={clearingMessages}
+              onClick={() => setClearDialogOpen(false)}
+            >
+              取消
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={clearingMessages}
+              onClick={() => {
+                setClearingMessages(true)
+                Promise.resolve(onClearMessages()).finally(() => {
+                  setClearingMessages(false)
+                  setClearDialogOpen(false)
+                })
+              }}
+            >
+              {clearingMessages ? (
+                <>
+                  <Loader2 className="size-4 animate-spin" />
+                  清空中…
+                </>
+              ) : (
+                '确认清空对话'
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

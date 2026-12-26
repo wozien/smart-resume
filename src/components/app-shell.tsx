@@ -12,13 +12,13 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react'
-import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { AppFrame, AppFrameNavButtons } from '@/components/app-frame'
 import { BrandMark } from '@/components/brand-logo'
 import { ImportResumeDialog } from '@/components/import-resume-dialog'
+import { ModelConfigDialog } from '@/components/model-config-dialog'
 import { api } from '@/lib/api'
 import { UNNAMED_TITLE } from '@/lib/constants'
 import { setPendingPrompt } from '@/lib/pending-prompt'
@@ -52,6 +52,8 @@ export default function AppShell() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const [draft, setDraft] = useState('')
   const [importOpen, setImportOpen] = useState(false)
+  const [configDialogOpen, setConfigDialogOpen] = useState(false)
+  const [queuedPrompt, setQueuedPrompt] = useState<string | null>(null)
   const [pendingAction, setPendingAction] = useState<
     'prompt' | 'blank' | 'overview' | null
   >(null)
@@ -103,15 +105,25 @@ export default function AppShell() {
     },
   })
 
+  function createResumeFromPrompt(text: string) {
+    setPendingAction('prompt')
+    create.mutate({
+      title: deriveInitialTitleFromPrompt(text),
+      body: '',
+      initialPrompt: text,
+    })
+  }
+
   function submitPrompt(text: string) {
     const trimmed = text.trim()
     if (!trimmed || create.isPending) return
-    setPendingAction('prompt')
-    create.mutate({
-      title: deriveInitialTitleFromPrompt(trimmed),
-      body: '',
-      initialPrompt: trimmed,
-    })
+    // 未配置模型密钥时拦截并弹窗引导配置，避免提前生成空白废简历
+    if (!modelConfig.isLoading && !configured) {
+      setQueuedPrompt(trimmed)
+      setConfigDialogOpen(true)
+      return
+    }
+    createResumeFromPrompt(trimmed)
   }
 
   function handleCreateBlank() {
@@ -151,17 +163,34 @@ export default function AppShell() {
           </div>
 
           {!modelConfig.isLoading && !configured ? (
-            <Link
-              href="/settings?tab=model"
+            <button
+              type="button"
+              onClick={() => {
+                setQueuedPrompt(null)
+                setConfigDialogOpen(true)
+              }}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#FFFAEB] px-3 py-1 text-[12px] font-medium text-[#B54708] ring-1 ring-[#F79009]/30 transition-colors hover:bg-[#FEF0C7]"
             >
               <KeyRound className="size-3.5" />
-              未配置模型密钥 · 去设置
-            </Link>
+              未配置模型密钥 · 立即配置
+            </button>
           ) : null}
         </header>
 
         <ImportResumeDialog open={importOpen} onOpenChange={setImportOpen} />
+        <ModelConfigDialog
+          open={configDialogOpen}
+          onOpenChange={setConfigDialogOpen}
+          initialConfig={modelConfig.data}
+          hasPendingPrompt={Boolean(queuedPrompt)}
+          onConfigured={() => {
+            if (queuedPrompt) {
+              const next = queuedPrompt
+              setQueuedPrompt(null)
+              createResumeFromPrompt(next)
+            }
+          }}
+        />
 
         {/* 元宝风格居中欢迎区 */}
         <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-4 pb-6 sm:px-8">
@@ -190,7 +219,8 @@ export default function AppShell() {
                   onClick={() => {
                     if (!configured) {
                       setDraft(item.prompt)
-                      textareaRef.current?.focus()
+                      setQueuedPrompt(item.prompt)
+                      setConfigDialogOpen(true)
                       return
                     }
                     submitPrompt(item.prompt)

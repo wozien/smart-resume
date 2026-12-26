@@ -160,10 +160,22 @@ export type ResumeDetail = {
   messages: ResumeMessage[]
 }
 
-export type ModelConfigPublic = {
-  configured: boolean
+export type ModelConfigItem = {
+  id: string
+  label: string
   baseUrl: string
   modelName: string
+  isDefault: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export type ModelConfigPublic = {
+  configured: boolean
+  activeId: string | null
+  baseUrl: string
+  modelName: string
+  items: ModelConfigItem[]
 }
 
 export type ResumeOverviewBasics = {

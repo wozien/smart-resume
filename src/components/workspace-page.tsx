@@ -114,6 +114,7 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onEditMessage={(messageId, nextText) =>
               void ws.handleEditAndResendMessage(messageId, nextText)
             }
+            onClearMessages={() => void ws.handleClearMessages()}
             rightPaneOpen={ws.rightPaneOpen}
             onToggleRightPane={() => ws.setRightPaneOpen((open) => !open)}
             mobileTab={ws.mobileTab}

@@ -4,9 +4,10 @@ import { and, desc, eq, gt, gte } from 'drizzle-orm'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { getDb } from '@/db'
-import { modelConfigs, resumeMessages, resumes } from '@/db/schema'
+import { resumeMessages, resumes } from '@/db/schema'
 import { NAMED_SECTIONS } from '@/lib/constants'
 import { decryptSecret } from '@/lib/crypto-secret'
+import { loadActiveModelConfig } from '@/lib/load-model-config'
 import { loadUserResumeOverview } from '@/lib/load-resume-overview'
 import { requireUser } from '@/lib/require-user'
 import { computeResumeDiff } from '@/lib/resume-diff'
@@ -112,11 +113,7 @@ export async function POST(request: Request, ctx: Ctx) {
     .limit(1)
   if (!resume) return NextResponse.json({ error: '简历不存在' }, { status: 404 })
 
-  const [config] = await db
-    .select()
-    .from(modelConfigs)
-    .where(eq(modelConfigs.userId, user.id))
-    .limit(1)
+  const config = await loadActiveModelConfig(user.id)
   if (!config) {
     return NextResponse.json({ error: '请先在个人中心配置模型' }, { status: 400 })
   }
@@ -766,4 +763,25 @@ export async function POST(request: Request, ctx: Ctx) {
     const message = err instanceof Error ? err.message : '模型调用失败'
     return NextResponse.json({ error: message }, { status: 502 })
   }
+}
+
+/**
+ * 清空指定简历的历史对话记录，但完整保留简历正文、目标 JD、待审提案与修订历史，
+ * 方便用户清理过长上下文后开启新一轮独立润色。
+ */
+export async function DELETE(_request: Request, ctx: Ctx) {
+  const { user, error } = await requireUser()
+  if (error) return error
+  const { id } = await ctx.params
+
+  const db = getDb()
+  const [resume] = await db
+    .select({ id: resumes.id })
+    .from(resumes)
+    .where(and(eq(resumes.id, id), eq(resumes.userId, user.id)))
+    .limit(1)
+  if (!resume) return NextResponse.json({ error: '简历不存在' }, { status: 404 })
+
+  await db.delete(resumeMessages).where(eq(resumeMessages.resumeId, id))
+  return NextResponse.json({ ok: true })
 }

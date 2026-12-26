@@ -96,6 +96,20 @@ export function SidebarNav({
     onError: (err) => toast.error(err.message),
   })
 
+  const rename = useMutation({
+    mutationFn: (payload: { id: string; title: string }) =>
+      api(`/api/resumes/${payload.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ title: payload.title }),
+      }),
+    onSuccess: (_data, variables) => {
+      void queryClient.invalidateQueries({ queryKey: ['resumes'] })
+      void queryClient.invalidateQueries({ queryKey: ['resume', variables.id] })
+      toast.success('已更新简历标题')
+    },
+    onError: (err) => toast.error(err.message),
+  })
+
   const duplicate = useMutation({
     mutationFn: (payload: {
       sourceId: string
@@ -380,6 +394,7 @@ export function SidebarNav({
         collapsed={collapsed}
         pathname={pathname}
         onNavigate={onNavigate}
+        onRename={(id, title) => rename.mutate({ id, title })}
         onDuplicate={openDuplicateDialog}
         onDelete={setPendingDelete}
       />
