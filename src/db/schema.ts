@@ -1,6 +1,7 @@
 import { boolean, index, jsonb, pgTable, text, timestamp } from 'drizzle-orm/pg-core'
 import type {
   PersistedResumeToolPart,
+  ResumeJdDiagnosis,
   ResumeProposal,
   ResumeRevisionSource,
 } from '@/lib/types'
@@ -142,6 +143,8 @@ export const resumes = pgTable('resumes', {
     .references(() => user.id, { onDelete: 'cascade' }),
   title: text('title').notNull(),
   body: text('body').notNull().default(''),
+  targetJd: text('target_jd').notNull().default(''),
+  jdDiagnosis: jsonb('jd_diagnosis').$type<ResumeJdDiagnosis | null>(),
   previousBody: text('previous_body'),
   pendingProposal: jsonb('pending_proposal').$type<ResumeProposal | null>(),
   lastTemplateId: text('last_template_id').notNull().default('single'),

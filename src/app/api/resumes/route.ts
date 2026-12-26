@@ -32,6 +32,7 @@ export async function GET() {
       id: resumes.id,
       title: resumes.title,
       body: resumes.body,
+      targetJd: resumes.targetJd,
       updatedAt: resumes.updatedAt,
     })
     .from(resumes)
@@ -43,6 +44,7 @@ export async function GET() {
     title: row.title,
     updatedAt: row.updatedAt.toISOString(),
     hasBody: row.body.trim().length > 0,
+    hasTargetJd: row.targetJd.trim().length > 0,
     preview: listPreview(row.body),
   }))
   return NextResponse.json({ resumes: items })

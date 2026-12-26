@@ -10,7 +10,38 @@ export type ResumeListItem = {
   title: string
   updatedAt: string
   hasBody: boolean
+  hasTargetJd: boolean
   preview: string
+}
+
+export type JdOptimizationPriority = 'high' | 'medium' | 'low'
+
+export type JdOptimizationItem = {
+  id: string
+  title: string
+  detail: string
+  section?: string
+  priority: JdOptimizationPriority
+}
+
+export type JdExperienceAdvice = {
+  experience: string
+  relevance: 'high' | 'medium' | 'low'
+  suggestion: string
+}
+
+export type ResumeJdDiagnosis = {
+  id: string
+  score: number
+  summary: string
+  roleTitle?: string
+  matchedKeywords: string[]
+  missingKeywords: string[]
+  experienceAdvice: JdExperienceAdvice[]
+  checklist: JdOptimizationItem[]
+  jdSnapshot: string
+  bodySnapshotLength: number
+  analyzedAt: string
 }
 
 export type InterviewDimensionStatus = 'pending' | 'partial' | 'done' | 'skipped'
@@ -32,6 +63,7 @@ export type PersistedResumeToolType =
   | 'tool-updateResumeTitle'
   | 'tool-readUserOverview'
   | 'tool-updateInterviewProgress'
+  | 'tool-saveJdDiagnosis'
 
 export type PersistedResumeToolPart = {
   type: PersistedResumeToolType
@@ -57,6 +89,7 @@ export type PersistedResumeToolPart = {
     empty?: boolean
     filledSections?: string[]
     progress?: InterviewProgress
+    diagnosis?: ResumeJdDiagnosis
   }
 }
 
@@ -116,6 +149,8 @@ export type ResumeDetail = {
   id: string
   title: string
   body: string
+  targetJd: string
+  jdDiagnosis: ResumeJdDiagnosis | null
   previousBody: string | null
   pendingProposal: ResumeProposal | null
   revisionCount: number

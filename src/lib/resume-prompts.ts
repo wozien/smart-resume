@@ -5,7 +5,7 @@
  */
 import { NAMED_SECTIONS } from '@/lib/constants'
 import { isPlaceholderResumeTitle } from '@/lib/resume-title'
-import type { ResumeProposal } from '@/lib/types'
+import type { ResumeJdDiagnosis, ResumeProposal } from '@/lib/types'
 
 const headingList = NAMED_SECTIONS.map((name) => `## ${name}`).join('\n')
 
@@ -44,6 +44,8 @@ export function buildSystemPrompt(
   options?: {
     overviewReferenced?: boolean
     currentTitle?: string
+    targetJd?: string
+    jdDiagnosis?: ResumeJdDiagnosis | null
   },
 ) {
   // 存在未确认提案时以提案草稿作为工作正文，保证连续多轮追问在同一份 Diff 上累积合并
@@ -51,6 +53,7 @@ export function buildSystemPrompt(
   const empty = workingBody.trim().length === 0
   const currentTitle = options?.currentTitle?.trim() || ''
   const needsAutoTitle = isPlaceholderResumeTitle(currentTitle)
+  const cleanTargetJd = options?.targetJd?.trim() || ''
 
   const titleGuidance = needsAutoTitle
     ? `\n- **自动规范标题（必做）**：当前简历标题仍为占位标题「${currentTitle || '未命名简历'}」。首次调用 \`writeResumeBody\` 出稿（或已明确用户姓名与目标岗位）时，**务必同轮调用 \`updateResumeTitle\`**，将标题规范为「姓名 - 目标岗位」（如 \`张三 - 高级前端工程师\`；若暂缺姓名则写「目标岗位简历」）。`
@@ -58,6 +61,22 @@ export function buildSystemPrompt(
 
   const overviewHint = options?.overviewReferenced
     ? '\n\n注意：本轮用户已显式勾选「@简历概况」引用。请优先调用 `readUserOverview` 工具读取用户的个人中心简历概况，再结合用户要求与当前简历完成筛选、起草或润色。'
+    : ''
+
+  // 简历绑定了目标岗位 JD 时自动注入上下文，使每次润色与诊断都具备靶向依据
+  const truncatedJd =
+    cleanTargetJd.length > 6000
+      ? `${cleanTargetJd.slice(0, 6000)}\n...（JD 较长已截断）`
+      : cleanTargetJd
+  const targetJdSection = truncatedJd
+    ? `\n\n### 附加：本简历绑定的目标岗位 JD（每次润色自动参考）
+- 用户已为当前简历绑定下方目标岗位 JD。在起草、润色、调整经历顺序或提炼个人总结时，**默认围绕该 JD 的核心职责、技术栈与业务关键词定向强化**。
+- **防编造底线依然优先**：若 JD 要求了简历中未体现的技能或经历，严禁擅自虚构；可在建议中指出缺口或用占位符向用户核实。
+- **结构化 JD 匹配度诊断**：当用户要求「诊断 JD 匹配度」「分析关键词覆盖/缺口」或「给出按 JD 改写的优化清单」时，请调用 \`saveJdDiagnosis\` 工具输出结构化诊断卡片（含 0-100 匹配分、命中/缺失关键词、经历相关性建议与 3~6 条可勾选优化清单），随后在回复中做简明点评并提醒用户直接勾选优化项一键改写。
+
+\`\`\`text
+${truncatedJd}
+\`\`\``
     : ''
 
   if (empty) {
@@ -72,7 +91,7 @@ export function buildSystemPrompt(
    - 在创建模式下，每轮回复提问或出稿前，请先调用 \`updateInterviewProgress\` 工具同步最新收集状态（\`basics\` / \`experience\` / \`education\` / \`skills\`，以及已明确的 \`targetRole\`、\`experienceDetail\` 如 \`"1/2"\`、本轮 \`currentFocus\`），界面顶栏会自动向用户展示清晰进度；无需在正文回复里机械复述工具调用细节。
 3. **何时生成初稿**：
    - 核心信息不足且用户未要求立刻出稿时，只更新进度并提出本轮 1~2 个问题，不要提前调用 \`writeResumeBody\`。
-   - 当核心维度已基本收集完毕，或用户明确表示“信息够了，直接先生成初稿”时，立即调用 \`writeResumeBody\` 提交符合上述排版与 STAR 规范的完整初稿（缺失数据用占位符标出并在回复中引导补充）。${titleGuidance}${overviewHint}`
+   - 当核心维度已基本收集完毕，或用户明确表示“信息够了，直接先生成初稿”时，立即调用 \`writeResumeBody\` 提交符合上述排版与 STAR 规范的完整初稿（缺失数据用占位符标出并在回复中引导补充）。${titleGuidance}${overviewHint}${targetJdSection}`
   }
 
   const proposalNote = pendingProposal
@@ -86,7 +105,7 @@ export function buildSystemPrompt(
 1. **局部微调几句话或某一条经历**：最优先使用 \`replaceResumeSnippet\`，精准提供当前正文中的唯一原文片段 \`oldText\` 与新内容 \`newText\`。
 2. **重写、扩写或新增某一个具名章节（或“文首”）**：使用 \`updateSection\`，只提交该章节的新内容，不要重复包含 \`## 章节名\` 标题行，其余章节自动保持原样。
 3. **跨多个章节整体重构**：仅在确实需要大范围重组全文时，才使用 \`writeResumeBody\` 提交完整 Markdown。
-4. 如果用户只是咨询诊断、面试建议或改写方案，先在对话中给出具体建议，不要擅自调用修改工具。${titleGuidance}${overviewHint}${proposalNote}
+4. 如果用户只是咨询诊断、面试建议或改写方案，先在对话中给出具体建议，不要擅自调用修改工具。${titleGuidance}${overviewHint}${targetJdSection}${proposalNote}
 
 当前工作正文：
 ${workingBody}`

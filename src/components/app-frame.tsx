@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookUser,
+  Copy,
   FileText,
   Loader2,
   LogOut,
@@ -15,6 +16,7 @@ import {
   Plus,
   Settings,
   Sun,
+  Target,
   Trash2,
   Upload,
   UserRound,
@@ -35,13 +37,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Textarea } from '@/components/ui/textarea'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api } from '@/lib/api'
 import { authClient } from '@/lib/auth-client'
 import { UNNAMED_TITLE } from '@/lib/constants'
+import { deriveDuplicateTitle, MAX_TARGET_JD_LENGTH } from '@/lib/resume-jd'
 import { EMPTY_OVERVIEW, summarizeOverview } from '@/lib/resume-overview'
 import type { ResumeListItem, ResumeOverview } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -132,6 +138,11 @@ function SidebarNav({
   const router = useRouter()
   const queryClient = useQueryClient()
   const [pendingDelete, setPendingDelete] = useState<ResumeListItem | null>(null)
+  const [pendingDuplicate, setPendingDuplicate] =
+    useState<ResumeListItem | null>(null)
+  const [duplicateTitle, setDuplicateTitle] = useState('')
+  const [duplicateTargetJd, setDuplicateTargetJd] = useState('')
+  const [includeSourceJd, setIncludeSourceJd] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [creatingMode, setCreatingMode] = useState<'new' | 'overview' | null>(
     null,
@@ -186,6 +197,63 @@ function SidebarNav({
     },
     onError: (err) => toast.error(err.message),
   })
+
+  const duplicate = useMutation({
+    mutationFn: (payload: {
+      sourceId: string
+      title?: string
+      targetJd?: string
+      includeTargetJd?: boolean
+    }) =>
+      api<{ id: string; title: string; hasTargetJd: boolean }>(
+        `/api/resumes/${payload.sourceId}/duplicate`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            title: payload.title,
+            targetJd: payload.targetJd,
+            includeTargetJd: payload.includeTargetJd,
+          }),
+        },
+      ),
+    onSuccess: (data) => {
+      setPendingDuplicate(null)
+      setDuplicateTitle('')
+      setDuplicateTargetJd('')
+      setIncludeSourceJd(false)
+      void queryClient.invalidateQueries({ queryKey: ['resumes'] })
+      toast.success(
+        data.hasTargetJd
+          ? `已派生「${data.title}」并绑定目标 JD`
+          : `已复制生成「${data.title}」`,
+      )
+      onNavigate?.()
+      router.push(`/resumes/${data.id}`)
+    },
+    onError: (err) => toast.error(err.message),
+  })
+
+  function openDuplicateDialog(item: ResumeListItem) {
+    const suggested = deriveDuplicateTitle(
+      item.title,
+      resumes.map((row) => row.title),
+    )
+    setDuplicateTitle(suggested)
+    setDuplicateTargetJd('')
+    setIncludeSourceJd(false)
+    setPendingDuplicate(item)
+  }
+
+  function handleConfirmDuplicate() {
+    if (!pendingDuplicate || duplicate.isPending) return
+    const cleanJd = duplicateTargetJd.trim()
+    duplicate.mutate({
+      sourceId: pendingDuplicate.id,
+      title: duplicateTitle.trim() || undefined,
+      targetJd: cleanJd ? cleanJd : undefined,
+      includeTargetJd: !cleanJd && includeSourceJd,
+    })
+  }
 
   function handleCreateNew() {
     if (create.isPending) return
@@ -504,7 +572,7 @@ function SidebarNav({
                   <Link
                     href={href}
                     onClick={onNavigate}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-8 pl-3 text-[13px]"
+                    className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-14 pl-3 text-[13px]"
                   >
                     <FileText
                       className={cn(
@@ -522,20 +590,43 @@ function SidebarNav({
                     >
                       {item.title}
                     </span>
+                    {item.hasTargetJd ? (
+                      <span
+                        title="已绑定目标岗位 JD"
+                        className="shrink-0 rounded bg-[#EEF0FF] px-1 py-0 text-[9.5px] font-bold text-[#5A6ACF]"
+                      >
+                        JD
+                      </span>
+                    ) : null}
                   </Link>
-                  <button
-                    type="button"
-                    aria-label={`删除 ${item.title}`}
-                    title="删除简历"
-                    onClick={(event) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      setPendingDelete(item)
-                    }}
-                    className="absolute right-1.5 flex size-6 items-center justify-center rounded-md text-[#8C8FA8] opacity-100 transition-opacity hover:bg-white/90 hover:text-[#B42318] sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
-                  >
-                    <Trash2 className="size-3.5" />
-                  </button>
+                  <div className="absolute right-1.5 flex items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100">
+                    <button
+                      type="button"
+                      aria-label={`复制 ${item.title}`}
+                      title="复制简历，派生新岗位版本"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        openDuplicateDialog(item)
+                      }}
+                      className="flex size-6 items-center justify-center rounded-md text-[#8C8FA8] transition-colors hover:bg-white/90 hover:text-[#5A6ACF]"
+                    >
+                      <Copy className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`删除 ${item.title}`}
+                      title="删除简历"
+                      onClick={(event) => {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        setPendingDelete(item)
+                      }}
+                      className="flex size-6 items-center justify-center rounded-md text-[#8C8FA8] transition-colors hover:bg-white/90 hover:text-[#B42318]"
+                    >
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
                 </li>
               )
             })}
@@ -675,6 +766,109 @@ function SidebarNav({
           </PopoverContent>
         </Popover>
       </div>
+
+      {/* 复制派生新简历弹窗 */}
+      <Dialog
+        open={pendingDuplicate !== null}
+        onOpenChange={(open) => {
+          if (!open && !duplicate.isPending) {
+            setPendingDuplicate(null)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-[480px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Copy className="size-4 text-[#5A6ACF]" />
+              复制派生新简历
+            </DialogTitle>
+            <DialogDescription>
+              基于「{pendingDuplicate?.title}」复制一份独立简历（保留正文与排版模板，开启全新对话上下文），方便“一职一简历”定向投递。
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            className="space-y-4 py-1"
+            onSubmit={(event) => {
+              event.preventDefault()
+              handleConfirmDuplicate()
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="duplicate-resume-title">新简历标题</Label>
+              <Input
+                id="duplicate-resume-title"
+                maxLength={60}
+                value={duplicateTitle}
+                onChange={(event) => setDuplicateTitle(event.target.value)}
+                placeholder="例如：张三 - 高级前端（字节跳动）"
+                autoFocus
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <Label
+                  htmlFor="duplicate-resume-jd"
+                  className="inline-flex items-center gap-1"
+                >
+                  <Target className="size-3.5 text-[#5A6ACF]" />
+                  新目标岗位 JD（可选）
+                </Label>
+                <span className="text-[11px] text-[#8C8FA8]">
+                  也可稍后在工作台绑定
+                </span>
+              </div>
+              <Textarea
+                id="duplicate-resume-jd"
+                rows={4}
+                maxLength={MAX_TARGET_JD_LENGTH}
+                value={duplicateTargetJd}
+                onChange={(event) => setDuplicateTargetJd(event.target.value)}
+                placeholder="顺手粘贴新投递岗位的 JD，复制后将自动绑定，可直接做匹配度诊断与定向改写…"
+                className="max-h-44 resize-y text-[12.5px] leading-relaxed"
+              />
+            </div>
+
+            {pendingDuplicate?.hasTargetJd && !duplicateTargetJd.trim() ? (
+              <label className="flex cursor-pointer items-center gap-2 text-[12.5px] text-[#565A78] select-none">
+                <input
+                  type="checkbox"
+                  checked={includeSourceJd}
+                  onChange={(event) => setIncludeSourceJd(event.target.checked)}
+                  className="size-3.5 rounded border-[#CBD5E1] accent-[#5A6ACF]"
+                />
+                <span>同时继承原简历已绑定的目标岗位 JD</span>
+              </label>
+            ) : null}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPendingDuplicate(null)}
+                disabled={duplicate.isPending}
+              >
+                取消
+              </Button>
+              <Button
+                type="submit"
+                disabled={duplicate.isPending}
+                className="bg-[#5A6ACF] text-white hover:bg-[#4f5dbb]"
+              >
+                {duplicate.isPending ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin" />
+                    复制中…
+                  </>
+                ) : (
+                  '确认复制并打开'
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* 删除确认弹窗 */}
       <Dialog

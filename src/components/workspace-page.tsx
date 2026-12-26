@@ -24,6 +24,7 @@ import {
   type ArtifactMode,
   type SaveStatus,
 } from '@/components/resume-artifact-pane'
+import { ResumeJdSheet } from '@/components/resume-jd-sheet'
 import { ResumeRevisionSheet } from '@/components/resume-revision-sheet'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -36,11 +37,14 @@ import {
   extractStreamingDraftPreview,
   type SectionCopilotAction,
 } from '@/lib/resume-copilot'
+import { buildJdChecklistRewritePrompt } from '@/lib/resume-jd'
 import { EMPTY_OVERVIEW, summarizeOverview } from '@/lib/resume-overview'
 import { findSectionLocation } from '@/lib/resume-sections'
 import type {
+  JdOptimizationItem,
   ModelConfigPublic,
   ResumeDetail,
+  ResumeJdDiagnosis,
   ResumeMessageMetadata,
   ResumeOverview,
   ResumeProposal,
@@ -256,6 +260,11 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
 
   const [title, setTitle] = useState(detail.title)
   const [body, setBody] = useState(detail.body)
+  const [targetJd, setTargetJd] = useState(detail.targetJd)
+  const [jdDiagnosis, setJdDiagnosis] = useState<ResumeJdDiagnosis | null>(
+    detail.jdDiagnosis,
+  )
+  const [jdSheetOpen, setJdSheetOpen] = useState(false)
   const [pendingProposal, setPendingProposal] = useState<ResumeProposal | null>(
     detail.pendingProposal,
   )
@@ -373,6 +382,8 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
           setBody(fresh.body)
         }
         setTitle(fresh.title)
+        setTargetJd(fresh.targetJd)
+        setJdDiagnosis(fresh.jdDiagnosis)
         setTemplateId(fresh.lastTemplateId)
         setRevisionCount(fresh.revisionCount)
         setPendingProposal(fresh.pendingProposal)
@@ -631,25 +642,30 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
     setMobileTab('artifact')
   }
 
-  const handleQuoteSelection = useCallback((quote: SelectedResumeQuote) => {
-    setQuotedSelections((prev) => {
-      const exists = prev.some(
+  const handleQuoteSelection = useCallback(
+    (quote: SelectedResumeQuote) => {
+      const duplicated = quotedSelections.some(
         (item) =>
           item.startLine === quote.startLine &&
           item.endLine === quote.endLine &&
           item.text === quote.text,
       )
-      if (exists) return prev
-      return [...prev.slice(-4), quote]
-    })
-    setMobileTab('chat')
-    setChatFocusSignal((count) => count + 1)
-    const lineLabel =
-      quote.startLine === quote.endLine
-        ? `L${quote.startLine}`
-        : `L${quote.startLine}-${quote.endLine}`
-    toast.success(`已引用「${quote.section}」${lineLabel} 到 AI 对话框`)
-  }, [])
+      setMobileTab('chat')
+      setChatFocusSignal((count) => count + 1)
+      if (duplicated) {
+        toast.info('该片段已在对话框中引用')
+        return
+      }
+      // 内联芯片更紧凑，支持同时引用最多 8 处片段
+      setQuotedSelections((prev) => [...prev.slice(-7), quote])
+      const lineLabel =
+        quote.startLine === quote.endLine
+          ? `L${quote.startLine}`
+          : `L${quote.startLine}-${quote.endLine}`
+      toast.success(`已插入内联引用「${quote.section}·${lineLabel}」`)
+    },
+    [quotedSelections],
+  )
 
   function handleCompressToOnePage(estimatedPages: number) {
     if (!configured) {
@@ -707,6 +723,16 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
       endLine: location.endLine,
       text: location.content || location.fullBlock,
     }
+
+    // 章节「按 JD 改写」：若已绑定目标 JD 则直接发起定向改写，免去重复粘贴
+    if (action.id === 'jd' && targetJd.trim().length > 0) {
+      const instruction = `请结合本简历已绑定的目标岗位 JD 要求，针对性改写以上「${sectionTitle}」章节以突出高匹配关键词与相关性；严禁编造事实（需补充指标用占位符标出），并调用 updateSection 生成修改提案。`
+      const composed = composeMessageWithQuotes([quote], instruction)
+      setMobileTab('chat')
+      void handleSendChatMessage(composed)
+      return
+    }
+
     const instruction = action.buildInstruction(sectionTitle)
 
     if (action.mode === 'prefill') {
@@ -718,18 +744,38 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             item.endLine === quote.endLine,
         )
         if (exists) return prev
-        return [...prev.slice(-4), quote]
+        return [...prev.slice(-7), quote]
       })
       setChatPrefill({ id: Date.now(), text: instruction })
       setMobileTab('chat')
       setChatFocusSignal((count) => count + 1)
-      toast.info(`已附带「${sectionTitle}」上下文，粘贴目标岗位 JD 后发送即可`)
+      toast.info(
+        `已附带「${sectionTitle}」上下文，粘贴目标岗位 JD 后发送（或点击顶栏「目标 JD」长期绑定）`,
+      )
       return
     }
 
     const composed = composeMessageWithQuotes([quote], instruction)
     setMobileTab('chat')
     void handleSendChatMessage(composed)
+  }
+
+  function handleExecuteJdChecklist(
+    items: JdOptimizationItem[],
+    diagnosis: ResumeJdDiagnosis,
+  ) {
+    if (items.length === 0) return
+    if (!configured) {
+      toast.warning('请先在设置中配置模型密钥')
+      return
+    }
+    if (chatBusy) {
+      toast.info('AI 正在回复中，请稍候或先停止当前生成')
+      return
+    }
+    const prompt = buildJdChecklistRewritePrompt(items, diagnosis)
+    setMobileTab('chat')
+    void handleSendChatMessage(prompt)
   }
 
   const applyRightPaneWidth = useCallback((next: number) => {
@@ -831,6 +877,13 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
             onClearQuotes={() => setQuotedSelections([])}
             focusSignal={chatFocusSignal}
             draftPrefill={chatPrefill}
+            hasTargetJd={targetJd.trim().length > 0}
+            jdScore={jdDiagnosis?.score ?? null}
+            onOpenJdPanel={() => {
+              void flushPendingBodySave()
+              setJdSheetOpen(true)
+            }}
+            onExecuteJdChecklist={handleExecuteJdChecklist}
           />
         </div>
 
@@ -951,6 +1004,28 @@ function WorkspaceReady({ id, detail }: { id: string; detail: ResumeDetail }) {
           />
         </div>
       </div>
+
+      <ResumeJdSheet
+        resumeId={id}
+        open={jdSheetOpen}
+        onOpenChange={setJdSheetOpen}
+        targetJd={targetJd}
+        jdDiagnosis={jdDiagnosis}
+        currentBody={pendingProposal ? pendingProposal.proposedBody : body}
+        configured={configured}
+        chatBusy={chatBusy}
+        onTargetJdSaved={(nextJd) => {
+          setTargetJd(nextJd)
+          if (!nextJd) {
+            setJdDiagnosis(null)
+          }
+        }}
+        onDiagnosisUpdated={(data) => {
+          setTargetJd(data.targetJd)
+          setJdDiagnosis(data.diagnosis)
+        }}
+        onExecuteChecklist={handleExecuteJdChecklist}
+      />
 
       <ResumeRevisionSheet
         resumeId={id}

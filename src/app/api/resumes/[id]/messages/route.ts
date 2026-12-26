@@ -10,6 +10,7 @@ import { decryptSecret } from '@/lib/crypto-secret'
 import { loadUserResumeOverview } from '@/lib/load-resume-overview'
 import { requireUser } from '@/lib/require-user'
 import { computeResumeDiff } from '@/lib/resume-diff'
+import { jdDiagnosisModelSchema, normalizeJdDiagnosis } from '@/lib/resume-jd'
 import {
   OVERVIEW_REF_MARKER,
   OVERVIEW_SECTION_KEYS,
@@ -390,6 +391,8 @@ export async function POST(request: Request, ctx: Ctx) {
       system: buildSystemPrompt(resume.body, resume.pendingProposal, {
         overviewReferenced,
         currentTitle: resume.title,
+        targetJd: resume.targetJd,
+        jdDiagnosis: resume.jdDiagnosis,
       }),
       messages: await convertToModelMessages(sanitizedMessages),
       abortSignal: request.signal,
@@ -640,6 +643,67 @@ export async function POST(request: Request, ctx: Ctx) {
                 toolCallId,
                 state: 'output-available',
                 input: { summary: label },
+                output,
+              })
+              return output
+            }),
+        }),
+        saveJdDiagnosis: tool({
+          description:
+            '保存并展示当前简历与目标岗位 JD 的结构化匹配度诊断卡片（含 0-100 匹配分、命中/缺失关键词、经历相关性建议与可勾选优化清单）。当用户要求做 JD 匹配度诊断或分析缺口时调用。',
+          inputSchema: jdDiagnosisModelSchema,
+          execute: (input, { toolCallId }) =>
+            enqueueMutation(async () => {
+              const effectiveJd = resume.targetJd.trim()
+              if (!effectiveJd) {
+                const output = {
+                  ok: false as const,
+                  error: '当前简历尚未绑定目标岗位 JD，请先在右上角「目标 JD」面板粘贴保存后再诊断',
+                }
+                recordedToolParts.push({
+                  type: 'tool-saveJdDiagnosis',
+                  toolCallId,
+                  state: 'output-available',
+                  input: { summary: input.summary },
+                  output,
+                })
+                return output
+              }
+              if (!workingBody.trim()) {
+                const output = {
+                  ok: false as const,
+                  error: '当前简历正文为空，请先起草或导入简历后再做匹配度诊断',
+                }
+                recordedToolParts.push({
+                  type: 'tool-saveJdDiagnosis',
+                  toolCallId,
+                  state: 'output-available',
+                  input: { summary: input.summary },
+                  output,
+                })
+                return output
+              }
+
+              const diagnosis = normalizeJdDiagnosis(input, {
+                targetJd: effectiveJd,
+                body: workingBody,
+              })
+              await db
+                .update(resumes)
+                .set({ jdDiagnosis: diagnosis, updatedAt: new Date() })
+                .where(eq(resumes.id, id))
+
+              turnToolSummaries.push(`生成 JD 匹配度诊断（${diagnosis.score} 分）`)
+              const output = {
+                ok: true as const,
+                summary: diagnosis.summary,
+                diagnosis,
+              }
+              recordedToolParts.push({
+                type: 'tool-saveJdDiagnosis',
+                toolCallId,
+                state: 'output-available',
+                input: { summary: diagnosis.summary },
                 output,
               })
               return output

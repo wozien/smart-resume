@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Copy,
   Eye,
-  FileCheck2,
   GitCompareArrows,
   KeyRound,
   Loader2,
@@ -22,6 +21,7 @@ import {
   Sparkles,
   Square,
   Tag,
+  Target,
   Wand2,
   X,
 } from 'lucide-react'
@@ -33,6 +33,11 @@ import remarkGfm from 'remark-gfm'
 import { toast } from 'sonner'
 import { AppFrameNavButtons } from '@/components/app-frame'
 import { BrandMark } from '@/components/brand-logo'
+import {
+  ChatQuoteComposer,
+  type ChatQuoteComposerHandle,
+} from '@/components/chat-quote-composer'
+import { JdDiagnosisCard } from '@/components/jd-diagnosis-card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -50,7 +55,9 @@ import { type OverviewSummary } from '@/lib/resume-overview'
 import type {
   InterviewDimensionStatus,
   InterviewProgress,
+  JdOptimizationItem,
   PersistedResumeToolPart,
+  ResumeJdDiagnosis,
   ResumeMessageMetadata,
   SelectedResumeQuote,
 } from '@/lib/types'
@@ -83,6 +90,12 @@ const QUOTE_QUICK_ACTIONS = [
   },
 ] as const
 
+const MULTI_QUOTE_QUICK_ACTION = {
+  label: '统筹合并 / 统一风格',
+  instruction:
+    '请统筹审视以上多处引用片段，消除重复表述并统一动作动词力度与叙事风格，逐处调用 replaceResumeSnippet 生成变更提案。',
+} as const
+
 const OVERVIEW_CREATE_ACTIONS = [
   {
     label: '基于概况起草完整简历',
@@ -105,10 +118,10 @@ const OVERVIEW_POLISH_ACTIONS = [
   },
 ] as const
 
-function formatQuoteLineLabel(quote: SelectedResumeQuote): string {
-  return quote.startLine === quote.endLine
-    ? `L${quote.startLine}`
-    : `L${quote.startLine}-${quote.endLine}`
+function summarizeInlineSnippet(text: string, maxChars = 24): string {
+  const singleLine = text.replace(/\s+/g, ' ').trim()
+  if (singleLine.length <= maxChars) return singleLine
+  return `${singleLine.slice(0, maxChars)}...`
 }
 
 function UserMessageBubble({
@@ -126,6 +139,7 @@ function UserMessageBubble({
   const [editing, setEditing] = useState(false)
   const [editDraft, setEditDraft] = useState(body || text)
   const [copied, setCopied] = useState(false)
+  const [expandedQuoteIdx, setExpandedQuoteIdx] = useState<number | null>(null)
 
   function startEdit() {
     setEditDraft(hasAttachments ? body : text)
@@ -235,20 +249,43 @@ function UserMessageBubble({
           ) : null}
           {quotes.length > 0 ? (
             <div className="space-y-1.5">
-              {quotes.map((quote, index) => (
-                <div
-                  key={`${quote.header}-${index}`}
-                  className="rounded-xl border border-white/20 bg-white/12 px-2.5 py-1.5 text-[12px]"
-                >
-                  <div className="mb-0.5 flex items-center gap-1 font-medium text-white/85">
-                    <MessageSquareQuote className="size-3 shrink-0" />
-                    <span>{quote.header}</span>
-                  </div>
-                  <p className="line-clamp-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
-                    {quote.snippet}
-                  </p>
-                </div>
-              ))}
+              {/* 发送后的多处引用采用紧凑内联芯片样式，点击任意芯片展开完整原文 */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {quotes.map((quote, index) => {
+                  const isOpen = expandedQuoteIdx === index
+                  return (
+                    <button
+                      key={`${quote.header}-${index}`}
+                      type="button"
+                      onClick={() =>
+                        setExpandedQuoteIdx((curr) =>
+                          curr === index ? null : index,
+                        )
+                      }
+                      title="点击展开/收起引用原文"
+                      className={cn(
+                        'inline-flex max-w-full items-center gap-1 rounded-lg border px-2 py-0.5 text-left text-[11.5px] transition-colors',
+                        isOpen
+                          ? 'border-white/50 bg-white/25 text-white'
+                          : 'border-white/20 bg-white/12 text-white/95 hover:bg-white/20',
+                      )}
+                    >
+                      <MessageSquareQuote className="size-3 shrink-0 text-white/80" />
+                      <span className="shrink-0 font-semibold">
+                        {quote.header}
+                      </span>
+                      <span className="truncate text-white/80">
+                        &ldquo;{summarizeInlineSnippet(quote.snippet, quotes.length > 1 ? 16 : 24)}&rdquo;
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              {expandedQuoteIdx !== null && quotes[expandedQuoteIdx] ? (
+                <pre className="max-h-36 overflow-y-auto rounded-xl border border-white/20 bg-black/15 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-white/95">
+                  {quotes[expandedQuoteIdx].snippet}
+                </pre>
+              ) : null}
             </div>
           ) : null}
           {body ? <div className="whitespace-pre-wrap">{body}</div> : null}
@@ -355,6 +392,7 @@ type ResumeToolType =
   | 'tool-replaceResumeSnippet'
   | 'tool-updateResumeTitle'
   | 'tool-readUserOverview'
+  | 'tool-saveJdDiagnosis'
 
 const RESUME_TOOL_TYPES = new Set<string>([
   'tool-writeResumeBody',
@@ -362,6 +400,7 @@ const RESUME_TOOL_TYPES = new Set<string>([
   'tool-replaceResumeSnippet',
   'tool-updateResumeTitle',
   'tool-readUserOverview',
+  'tool-saveJdDiagnosis',
 ])
 
 type ResumeToolPart = {
@@ -391,6 +430,7 @@ type ResumeToolPart = {
     proposalId?: string
     empty?: boolean
     filledSections?: string[]
+    diagnosis?: ResumeJdDiagnosis
   }
   errorText?: string
 }
@@ -575,6 +615,9 @@ function ThinkingIndicator({ label = '正在思考与分析…' }: { label?: str
 }
 
 function runningLabelForTool(part: ResumeToolPart): string {
+  if (part.type === 'tool-saveJdDiagnosis') {
+    return '正在对照目标 JD 生成匹配度诊断卡片…'
+  }
   if (part.type === 'tool-readUserOverview') {
     return part.input?.purpose
       ? `正在读取个人中心「简历概况」：${part.input.purpose}…`
@@ -596,6 +639,12 @@ function runningLabelForTool(part: ResumeToolPart): string {
 
 function doneLabelForTool(part: ResumeToolPart): string {
   const summary = part.output?.summary ?? part.input?.summary
+  if (part.type === 'tool-saveJdDiagnosis') {
+    const score = part.output?.diagnosis?.score
+    return typeof score === 'number'
+      ? `已生成 JD 匹配度诊断（${score} 分）`
+      : '已生成 JD 匹配度诊断'
+  }
   if (part.type === 'tool-readUserOverview') {
     if (part.output?.empty) {
       return '已检索个人中心「简历概况」（暂无可用内容）'
@@ -627,12 +676,21 @@ function ResumeToolCard({
   activeProposalId,
   onInspectDiff,
   onInspectPreview,
+  onExecuteJdChecklist,
+  jdRewriteDisabled,
+  jdRewriteDisabledReason,
 }: {
   part: ResumeToolPart
   isStreaming: boolean
   activeProposalId: string | null
   onInspectDiff: () => void
   onInspectPreview: () => void
+  onExecuteJdChecklist?: (
+    items: JdOptimizationItem[],
+    diagnosis: ResumeJdDiagnosis,
+  ) => void
+  jdRewriteDisabled?: boolean
+  jdRewriteDisabledReason?: string
 }) {
   const isPendingState =
     part.state === 'input-streaming' || part.state === 'input-available'
@@ -662,7 +720,9 @@ function ResumeToolCard({
         <span>
           {part.type === 'tool-readUserOverview'
             ? '已中止读取个人中心「简历概况」'
-            : '已中止本次修改提案（未应用变更）'}
+            : part.type === 'tool-saveJdDiagnosis'
+              ? '已中止 JD 匹配度诊断'
+              : '已中止本次修改提案（未应用变更）'}
         </span>
       </div>
     )
@@ -676,7 +736,9 @@ function ResumeToolCard({
         <span>
           {part.type === 'tool-readUserOverview'
             ? `读取简历概况失败：${reason}`
-            : `修改未命中：${reason}`}
+            : part.type === 'tool-saveJdDiagnosis'
+              ? `JD 诊断未完成：${reason}`
+              : `修改未命中：${reason}`}
         </span>
       </div>
     )
@@ -739,6 +801,18 @@ function ResumeToolCard({
           </Link>
         ) : null}
       </div>
+    )
+  }
+
+  if (part.type === 'tool-saveJdDiagnosis' && part.output?.diagnosis) {
+    return (
+      <JdDiagnosisCard
+        diagnosis={part.output.diagnosis}
+        compact
+        rewriteDisabled={jdRewriteDisabled}
+        rewriteDisabledReason={jdRewriteDisabledReason}
+        onExecuteChecklist={onExecuteJdChecklist}
+      />
     )
   }
 
@@ -840,6 +914,10 @@ export function AgentChatPane({
   draftPrefill,
   overviewSummary,
   overviewLoading,
+  hasTargetJd,
+  jdScore,
+  onOpenJdPanel,
+  onExecuteJdChecklist,
 }: {
   title: string
   onTitleChange: (value: string) => void
@@ -872,18 +950,20 @@ export function AgentChatPane({
   draftPrefill?: { id: number; text: string } | null
   overviewSummary: OverviewSummary
   overviewLoading: boolean
+  hasTargetJd: boolean
+  jdScore: number | null
+  onOpenJdPanel: () => void
+  onExecuteJdChecklist: (
+    items: JdOptimizationItem[],
+    diagnosis: ResumeJdDiagnosis,
+  ) => void
 }) {
   const router = useRouter()
-  const [draft, setDraft] = useState('')
-  const [appliedPrefillId, setAppliedPrefillId] = useState<number | null>(null)
+  const [draftHasText, setDraftHasText] = useState(false)
   const [attachOverview, setAttachOverview] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
-  const textareaRef = useRef<HTMLTextAreaElement>(null)
-
-  if (draftPrefill && draftPrefill.id !== appliedPrefillId) {
-    setAppliedPrefillId(draftPrefill.id)
-    setDraft(draftPrefill.text)
-  }
+  const composerRef = useRef<ChatQuoteComposerHandle>(null)
+  const appliedPrefillIdRef = useRef<number | null>(null)
 
   const busy = status === 'submitted' || status === 'streaming'
   const lastMessage = messages.at(-1)
@@ -897,33 +977,36 @@ export function AgentChatPane({
   useEffect(() => {
     if (focusSignal === 0) return
     const frame = requestAnimationFrame(() => {
-      textareaRef.current?.focus()
+      composerRef.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
   }, [focusSignal])
 
   useEffect(() => {
-    if (!draftPrefill) return
+    if (!draftPrefill || draftPrefill.id === appliedPrefillIdRef.current) return
+    appliedPrefillIdRef.current = draftPrefill.id
     const frame = requestAnimationFrame(() => {
-      const el = textareaRef.current
-      if (!el) return
-      el.focus()
-      const end = draftPrefill.text.length
-      el.setSelectionRange(end, end)
+      composerRef.current?.setText(draftPrefill.text)
     })
     return () => cancelAnimationFrame(frame)
   }, [draftPrefill])
 
-  function handleSend(text: string, overrideIncludeOverview?: boolean) {
+  function handleSend(
+    text: string,
+    overrideIncludeOverview?: boolean,
+    orderedQuotes?: SelectedResumeQuote[],
+  ) {
     const trimmed = text.trim()
     if (!trimmed || busy || !configured) return
     const includeOverview = overrideIncludeOverview ?? attachOverview
+    const activeQuotes =
+      orderedQuotes ?? composerRef.current?.getPayload().quotes ?? quotedSelections
     const composed = composeMessageWithQuotes(
-      quotedSelections,
+      activeQuotes,
       trimmed,
       includeOverview,
     )
-    setDraft('')
+    composerRef.current?.clear()
     if (quotedSelections.length > 0) {
       onClearQuotes()
     }
@@ -931,6 +1014,12 @@ export function AgentChatPane({
       setAttachOverview(false)
     }
     onSendMessage(composed, { includeOverview })
+  }
+
+  function handleSubmitComposer() {
+    const payload = composerRef.current?.getPayload()
+    if (!payload) return
+    handleSend(payload.instruction, undefined, payload.quotes)
   }
 
   function handleToggleOverviewRef() {
@@ -944,7 +1033,7 @@ export function AgentChatPane({
       return
     }
     setAttachOverview((prev) => !prev)
-    textareaRef.current?.focus()
+    composerRef.current?.focus()
   }
 
   const suggestions = emptyBody ? CREATE_SUGGESTIONS : POLISH_SUGGESTIONS
@@ -956,14 +1045,7 @@ export function AgentChatPane({
     emptyBody && configured && !activeProposalId && messages.length > 0
 
   function handlePrefillDimension(promptHint: string) {
-    setDraft((prev) => (prev.trim() ? `${prev.trim()}\n${promptHint}` : promptHint))
-    requestAnimationFrame(() => {
-      const el = textareaRef.current
-      if (!el) return
-      el.focus()
-      const end = el.value.length
-      el.setSelectionRange(end, end)
-    })
+    composerRef.current?.appendLine(promptHint)
   }
 
   return (
@@ -987,17 +1069,6 @@ export function AgentChatPane({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <span
-            className={cn(
-              'hidden shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold sm:inline-flex',
-              emptyBody
-                ? 'bg-[#EEF0FF] text-[#5A6ACF]'
-                : 'bg-[#E7FAF0] text-[#027A48]',
-            )}
-          >
-            <Sparkles className="size-3" />
-            {emptyBody ? '创建引导' : '润色模式'}
-          </span>
           {/* 小屏：对话 / 简历 切换分段钮 */}
           <div
             role="tablist"
@@ -1124,6 +1195,21 @@ export function AgentChatPane({
               </p>
 
               <div className="mt-6 flex flex-wrap justify-center gap-2">
+                {hasTargetJd && !emptyBody ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      handleSend(
+                        '请对照本简历已绑定的目标岗位 JD，调用诊断工具输出一份详细的 JD 匹配度诊断卡片（含匹配分、命中/缺失关键词、经历相关性建议和可勾选优化清单）。',
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#5A6ACF]/45 bg-[#5A6ACF] px-4 py-2 text-[13px] font-semibold text-white shadow-2xs transition-all hover:bg-[#4f5dbb] disabled:opacity-50"
+                  >
+                    <Target className="size-3.5" />
+                    <span>对照目标 JD 诊断匹配度</span>
+                  </button>
+                ) : null}
                 {overviewSummary.hasContent ? (
                   <button
                     type="button"
@@ -1201,6 +1287,15 @@ export function AgentChatPane({
                         activeProposalId={activeProposalId}
                         onInspectDiff={onInspectDiff}
                         onInspectPreview={onInspectPreview}
+                        onExecuteJdChecklist={onExecuteJdChecklist}
+                        jdRewriteDisabled={!configured || busy}
+                        jdRewriteDisabledReason={
+                          !configured
+                            ? '请先配置模型密钥'
+                            : busy
+                              ? 'AI 正在生成中，请稍候'
+                              : undefined
+                        }
                       />
                     ))}
 
@@ -1316,7 +1411,7 @@ export function AgentChatPane({
           className="mx-auto w-full max-w-2xl"
           onSubmit={(event) => {
             event.preventDefault()
-            handleSend(draft)
+            handleSubmitComposer()
           }}
         >
           <div
@@ -1351,7 +1446,7 @@ export function AgentChatPane({
                   </button>
                 </div>
 
-                {configured && !draft.trim() && quotedSelections.length === 0 ? (
+                {configured && !draftHasText && quotedSelections.length === 0 ? (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="text-[11px] text-[#8C8FA8]">快捷指令：</span>
                     {overviewQuickActions.map((action) => (
@@ -1370,104 +1465,74 @@ export function AgentChatPane({
               </div>
             ) : null}
 
-            {quotedSelections.length > 0 ? (
-              <div className="mb-2 space-y-2 border-b border-[#F1F2F8] pb-2.5 dark:border-[#1E2436]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5A6ACF]">
-                    <MessageSquareQuote className="size-3.5" />
-                    已引用右侧正文（{quotedSelections.length} 处）
-                  </span>
-                  {quotedSelections.length > 1 ? (
-                    <button
-                      type="button"
-                      onClick={onClearQuotes}
-                      className="text-[11px] font-medium text-[#8C8FA8] transition-colors hover:text-[#B42318]"
-                    >
-                      清空全部
-                    </button>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-col gap-1.5">
-                  {quotedSelections.map((quote) => (
-                    <div
-                      key={quote.id}
-                      title={quote.text}
-                      className="group flex items-start justify-between gap-2 rounded-xl border border-[#5A6ACF]/20 bg-[#EEF0FF]/55 px-2.5 py-1.5 text-[12px] dark:border-[#6366F1]/30 dark:bg-[#1E2436]/80"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="rounded bg-white px-1.5 py-0.5 text-[10.5px] font-semibold text-[#5A6ACF] dark:bg-[#161926] dark:text-[#A5B4FC]">
-                            {quote.section}
-                          </span>
-                          <span className="font-mono text-[10.5px] text-[#565A78] dark:text-[#94A3B8]">
-                            {formatQuoteLineLabel(quote)} · {quote.text.length} 字
-                          </span>
-                        </div>
-                        <p className="mt-1 line-clamp-2 font-mono text-[11.5px] leading-snug text-[#14152B] dark:text-[#E2E8F0]">
-                          {quote.text}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveQuote(quote.id)}
-                        aria-label={`移除 ${quote.section} ${formatQuoteLineLabel(quote)} 引用`}
-                        className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md text-[#8C8FA8] transition-colors hover:bg-white hover:text-[#B42318] dark:hover:bg-[#161926]"
-                      >
-                        <X className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                {configured && !draft.trim() ? (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span className="text-[11px] text-[#8C8FA8]">快捷指令：</span>
-                    {QUOTE_QUICK_ACTIONS.map((action) => (
-                      <button
-                        key={action.label}
-                        type="button"
-                        disabled={busy}
-                        onClick={() => handleSend(action.instruction)}
-                        className="rounded-full border border-[#E7E9F3] bg-[#FAFBFF] px-2.5 py-0.5 text-[11px] font-medium text-[#565A78] transition-colors hover:border-[#5A6ACF]/40 hover:bg-[#EEF0FF] hover:text-[#5A6ACF] disabled:opacity-50 dark:border-[#23283B] dark:bg-[#121521]"
-                      >
-                        {action.label}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            <textarea
-              ref={textareaRef}
-              rows={2}
-              value={draft}
+            <ChatQuoteComposer
+              ref={composerRef}
+              quotes={quotedSelections}
               disabled={!configured || busy}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (
-                  event.key === 'Enter' &&
-                  !event.shiftKey &&
-                  !event.nativeEvent.isComposing
-                ) {
-                  event.preventDefault()
-                  handleSend(draft)
-                }
-              }}
+              onRemoveQuote={onRemoveQuote}
+              onContentChange={({ hasText }) => setDraftHasText(hasText)}
+              onSubmit={handleSubmitComposer}
               placeholder={
                 !configured
                   ? '请先在设置中配置模型密钥…'
                   : attachOverview
                     ? '已引用「简历概况」，说明你想筛选哪类经历或针对什么岗位改写（例如：挑两段后端项目补充进来）…'
-                    : quotedSelections.length > 0
-                      ? '说明你想怎么改上方引用片段（例如：精简为两行、突出性能指标）…'
-                      : emptyBody
-                        ? '回答 Agent 的提问，或直接粘贴你的经历描述（Enter 发送，Shift + Enter 换行）…'
-                        : '告诉 Agent 你想润色哪一段、补充什么指标或针对哪个岗位优化…'
+                    : emptyBody
+                      ? '回答 Agent 的提问，或直接粘贴你的经历描述（Enter 发送，Shift + Enter 换行）…'
+                      : '告诉 Agent 你想润色哪一段、补充什么指标或针对哪个岗位优化…'
               }
-              className="max-h-36 min-h-[52px] w-full resize-none bg-transparent px-1 py-0.5 text-[14px] leading-relaxed text-[#14152B] placeholder:text-[#8C8FA8] focus:outline-none disabled:opacity-60"
             />
+
+            {/* 多处引用轻量辅助条：保持单行紧凑，提供快捷指令与一键清空 */}
+            {quotedSelections.length > 0 ? (
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5 border-t border-[#F1F2F8] pt-2 dark:border-[#1E2436]">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5A6ACF]">
+                    <MessageSquareQuote className="size-3" />
+                    已引用 {quotedSelections.length} 处
+                  </span>
+                  {configured && !draftHasText ? (
+                    <>
+                      {QUOTE_QUICK_ACTIONS.map((action) => (
+                        <button
+                          key={action.label}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => handleSend(action.instruction)}
+                          className="rounded-full border border-[#E7E9F3] bg-[#FAFBFF] px-2 py-0.5 text-[11px] font-medium text-[#565A78] transition-colors hover:border-[#5A6ACF]/40 hover:bg-[#EEF0FF] hover:text-[#5A6ACF] disabled:opacity-50 dark:border-[#23283B] dark:bg-[#121521]"
+                        >
+                          {action.label}
+                        </button>
+                      ))}
+                      {quotedSelections.length >= 2 ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            handleSend(MULTI_QUOTE_QUICK_ACTION.instruction)
+                          }
+                          className="rounded-full border border-[#5A6ACF]/35 bg-[#EEF0FF]/70 px-2 py-0.5 text-[11px] font-semibold text-[#5A6ACF] transition-colors hover:bg-[#5A6ACF] hover:text-white disabled:opacity-50"
+                        >
+                          {MULTI_QUOTE_QUICK_ACTION.label}
+                        </button>
+                      ) : null}
+                    </>
+                  ) : (
+                    <span className="hidden text-[11px] text-[#8C8FA8] sm:inline">
+                      悬停芯片可看原文，Backspace 或 × 移除
+                    </span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onClearQuotes}
+                  className="shrink-0 text-[11px] font-medium text-[#8C8FA8] transition-colors hover:text-[#B42318]"
+                >
+                  清空引用
+                </button>
+              </div>
+            ) : null}
 
             <div className="mt-1.5 flex items-center justify-between gap-2 pt-1">
               <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#8C8FA8]">
@@ -1501,10 +1566,23 @@ export function AgentChatPane({
                       : '个人中心「简历概况」暂无内容，点击去填写'}
                   </TooltipContent>
                 </Tooltip>
-                <span className="hidden md:inline">
-                  <FileCheck2 className="mr-1 inline size-3 text-[#8C8FA8]" />
-                  AI 修改会生成待审 Diff 提案
-                </span>
+                <button
+                  type="button"
+                  onClick={onOpenJdPanel}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium transition-colors',
+                    hasTargetJd
+                      ? 'border-[#5A6ACF]/35 bg-[#EEF0FF]/70 text-[#5A6ACF] hover:bg-[#EEF0FF]'
+                      : 'border-[#E7E9F3] bg-white text-[#565A78] hover:border-[#5A6ACF]/35 hover:bg-[#EEF0FF]/60 hover:text-[#5A6ACF]',
+                  )}
+                >
+                  <Target className="size-3" />
+                  <span>
+                    {hasTargetJd
+                      ? `目标 JD 已生效${jdScore !== null ? ` · ${jdScore}分` : ''}`
+                      : '目标 JD'}
+                  </span>
+                </button>
               </div>
 
               {busy ? (
@@ -1521,11 +1599,11 @@ export function AgentChatPane({
               ) : (
                 <button
                   type="submit"
-                  disabled={!configured || !draft.trim()}
+                  disabled={!configured || !draftHasText}
                   aria-label="发送消息"
                   className={cn(
                     'flex size-8 shrink-0 items-center justify-center rounded-full transition-all',
-                    configured && draft.trim()
+                    configured && draftHasText
                       ? 'bg-[#5A6ACF] text-white shadow-xs hover:bg-[#4f5dbb]'
                       : 'bg-[#EEF0F5] text-[#8C8FA8]',
                   )}
