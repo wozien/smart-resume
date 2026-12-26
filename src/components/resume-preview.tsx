@@ -9,12 +9,9 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
-import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import {
-  InlineAskToolbar,
-  SectionHoverActions,
-} from '@/components/inline-ask-toolbar'
+import { InlineAskToolbar } from '@/components/inline-ask-toolbar'
+import { PreviewBody } from '@/components/resume-preview/preview-body'
+import '@/components/resume-preview/resume-preview.css'
 import {
   PREVIEW_FONT_FAMILIES,
   PREVIEW_LETTER_SPACINGS,
@@ -22,177 +19,14 @@ import {
   RESUME_ACCENT_PALETTES,
   useAppearanceConfig,
 } from '@/lib/appearance-config'
-import { NAMED_SECTIONS, type TemplateId } from '@/lib/constants'
+import type { TemplateId } from '@/lib/constants'
 import type {
   SectionCopilotAction,
   StreamingDraftState,
 } from '@/lib/resume-copilot'
-import {
-  PREAMBLE_TARGET,
-  parseResumeBody,
-  resolvePreviewSelectionInMarkdown,
-} from '@/lib/resume-sections'
+import { resolvePreviewSelectionInMarkdown } from '@/lib/resume-sections'
 import type { SelectedResumeQuote } from '@/lib/types'
 import { cn } from '@/lib/utils'
-
-function Md({ children }: { children: string }) {
-  return (
-    <div className="preview-md text-[#14152B]">
-      <Markdown remarkPlugins={[remarkGfm]}>{children}</Markdown>
-    </div>
-  )
-}
-
-function Section({
-  title,
-  children,
-  compactActions = false,
-  copilotEnabled = false,
-  copilotDisabled = false,
-  onSectionAction,
-}: {
-  title: string
-  children?: string
-  compactActions?: boolean
-  copilotEnabled?: boolean
-  copilotDisabled?: boolean
-  onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void
-}) {
-  if (!children?.trim()) return null
-  return (
-    <section
-      data-section-title={title}
-      className="preview-section group/section relative rounded-xl transition-colors"
-    >
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 border-b border-[#E7E9F3] pb-1">
-        <h2 className="preview-section-heading font-bold tracking-wide">
-          {title}
-        </h2>
-        {copilotEnabled && onSectionAction ? (
-          <SectionHoverActions
-            sectionTitle={title}
-            compact={compactActions}
-            disabled={copilotDisabled}
-            onSelectAction={onSectionAction}
-            className="opacity-0 transition-opacity duration-150 group-hover/section:opacity-100 focus-within:opacity-100"
-          />
-        ) : null}
-      </div>
-      <Md>{children}</Md>
-    </section>
-  )
-}
-
-function HeaderBlock({ preamble }: { preamble: string }) {
-  if (!preamble.trim()) return null
-  return (
-    <header
-      data-section-title={PREAMBLE_TARGET}
-      className="mb-5 border-b border-[#F1F2F8] pb-4 text-center"
-    >
-      <Md>{preamble}</Md>
-    </header>
-  )
-}
-
-function PreviewBody({
-  body,
-  templateId,
-  copilotEnabled,
-  copilotDisabled,
-  onSectionAction,
-}: {
-  body: string
-  templateId: TemplateId
-  copilotEnabled: boolean
-  copilotDisabled: boolean
-  onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void
-}) {
-  const parsed = parseResumeBody(body)
-  const extras = parsed.unrecognized.map((item) => (
-    <Section
-      key={item.title}
-      title={item.title}
-      copilotEnabled={copilotEnabled}
-      copilotDisabled={copilotDisabled}
-      onSectionAction={onSectionAction}
-    >
-      {item.body}
-    </Section>
-  ))
-
-  if (templateId === 'double') {
-    return (
-      <div className="grid grid-cols-1 gap-6 sm:grid-cols-[1fr_170px]">
-        <div>
-          <HeaderBlock preamble={parsed.preamble} />
-          <Section
-            title="个人总结"
-            copilotEnabled={copilotEnabled}
-            copilotDisabled={copilotDisabled}
-            onSectionAction={onSectionAction}
-          >
-            {parsed.named['个人总结']}
-          </Section>
-          <Section
-            title="工作经历"
-            copilotEnabled={copilotEnabled}
-            copilotDisabled={copilotDisabled}
-            onSectionAction={onSectionAction}
-          >
-            {parsed.named['工作经历']}
-          </Section>
-          <Section
-            title="教育经历"
-            copilotEnabled={copilotEnabled}
-            copilotDisabled={copilotDisabled}
-            onSectionAction={onSectionAction}
-          >
-            {parsed.named['教育经历']}
-          </Section>
-          <Section
-            title="项目经历"
-            copilotEnabled={copilotEnabled}
-            copilotDisabled={copilotDisabled}
-            onSectionAction={onSectionAction}
-          >
-            {parsed.named['项目经历']}
-          </Section>
-          {extras}
-        </div>
-        <aside className="border-t border-[#E7E9F3] pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-4">
-          <Section
-            title="技能"
-            compactActions
-            copilotEnabled={copilotEnabled}
-            copilotDisabled={copilotDisabled}
-            onSectionAction={onSectionAction}
-          >
-            {parsed.named['技能']}
-          </Section>
-        </aside>
-      </div>
-    )
-  }
-
-  return (
-    <div>
-      <HeaderBlock preamble={parsed.preamble} />
-      {NAMED_SECTIONS.map((name) => (
-        <Section
-          key={name}
-          title={name}
-          copilotEnabled={copilotEnabled}
-          copilotDisabled={copilotDisabled}
-          onSectionAction={onSectionAction}
-        >
-          {parsed.named[name]}
-        </Section>
-      ))}
-      {extras}
-    </div>
-  )
-}
 
 type FloatingSelection = {
   quote: SelectedResumeQuote
@@ -249,7 +83,10 @@ export function ResumePreview({
   streamingDraft?: StreamingDraftState | null
   copilotDisabled?: boolean
   onSwitchToSource?: () => void
-  onSectionAction?: (sectionTitle: string, action: SectionCopilotAction) => void
+  onSectionAction?: (
+    sectionTitle: string,
+    action: SectionCopilotAction,
+  ) => void
   onInlineAskAction?: (quote: SelectedResumeQuote, instruction: string) => void
   onQuoteToChat?: (quote: SelectedResumeQuote) => void
   onCompressToOnePage?: (estimatedPages: number) => void
@@ -449,7 +286,8 @@ export function ResumePreview({
           简历正文暂为空
         </p>
         <p className="mt-1 max-w-xs text-[12px] leading-relaxed text-[#8C8FA8]">
-          在左侧与简历 Agent 对话生成完整内容，或切换到「源码」模式直接编写 Markdown。
+          在左侧与简历 Agent 对话生成完整内容，或切换到「源码」模式直接编写
+          Markdown。
         </p>
         {onSwitchToSource ? (
           <button
@@ -580,7 +418,9 @@ export function ResumePreview({
       onCompressToOnePage ? (
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F79009]/30 bg-[#FFFAEB]/80 px-3 py-2 text-[12px] text-[#B54708] dark:border-[#9A3412] dark:bg-[#431407]/60 dark:text-[#FDBA74]">
           <span>
-            当前内容按 A4 排版约占 <strong>{estimatedPages.toFixed(1)} 页</strong>，超出常见一页纸投递建议
+            当前内容按 A4 排版约占{' '}
+            <strong>{estimatedPages.toFixed(1)} 页</strong>
+            ，超出常见一页纸投递建议
           </span>
           <button
             type="button"
@@ -609,30 +449,6 @@ export function ResumePreview({
           onClose={closeFloating}
         />
       ) : null}
-
-      <style>{`
-        .preview-section {
-          margin-bottom: var(--resume-section-gap, 18px);
-        }
-        .preview-section-heading {
-          color: var(--resume-accent, #5A6ACF);
-          font-size: var(--resume-font-size, 13px);
-          font-family: var(--resume-font);
-          letter-spacing: var(--resume-letter-spacing, 0em);
-        }
-        .preview-md {
-          font-family: var(--resume-font);
-          font-size: var(--resume-font-size, 13px);
-          line-height: var(--resume-line-height, 1.65);
-          letter-spacing: var(--resume-letter-spacing, 0em);
-        }
-        .preview-md h1, .preview-md h2, .preview-md h3 { font-weight: 700; margin: 0.2em 0; }
-        .preview-md p { margin: 0.35em 0; }
-        .preview-md ul, .preview-md ol { margin: 0.35em 0 0.35em 1.2em; }
-        .preview-md ul { list-style-type: disc; }
-        .preview-md ol { list-style-type: decimal; }
-        .preview-md a { color: var(--resume-accent, #5A6ACF); }
-      `}</style>
     </div>
   )
 }

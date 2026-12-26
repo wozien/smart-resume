@@ -1,18 +1,9 @@
 'use client'
 
-import {
-  AlertTriangle,
-  Briefcase,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  ListChecks,
-  RefreshCw,
-  Sparkles,
-  Target,
-} from 'lucide-react'
+import { AlertTriangle, Briefcase, RefreshCw, Target } from 'lucide-react'
 import { useState } from 'react'
+import { DiagnosisChecklist } from '@/components/jd-diagnosis/diagnosis-checklist'
+import { KeywordBucket } from '@/components/jd-diagnosis/keyword-bucket'
 import { Button } from '@/components/ui/button'
 import type {
   JdOptimizationItem,
@@ -20,29 +11,6 @@ import type {
   ResumeJdDiagnosis,
 } from '@/lib/types'
 import { cn } from '@/lib/utils'
-
-const MAX_COLLAPSED_KEYWORDS = 12
-
-const PRIORITY_STYLE: Record<
-  JdOptimizationPriority,
-  { label: string; className: string }
-> = {
-  high: {
-    label: '高优先',
-    className:
-      'bg-[#FEF3F2] text-[#B42318] border-[#FECDCA] dark:bg-[#450A0A]/60 dark:text-[#FCA5A5] dark:border-[#7F1D1D]',
-  },
-  medium: {
-    label: '中优先',
-    className:
-      'bg-[#EEF0FF] text-[#5A6ACF] border-[#C7D2FE] dark:bg-[#1E2436] dark:text-[#A5B4FC] dark:border-[#3730A3]',
-  },
-  low: {
-    label: '可选',
-    className:
-      'bg-[#F6F7FB] text-[#565A78] border-[#E7E9F3] dark:bg-[#121521] dark:text-[#94A3B8] dark:border-[#23283B]',
-  },
-}
 
 const RELEVANCE_STYLE: Record<
   JdOptimizationPriority,
@@ -108,107 +76,6 @@ function formatAnalyzedTime(iso: string): string {
   })
 }
 
-function KeywordBucket({
-  variant,
-  title,
-  keywords,
-  emptyText,
-}: {
-  variant: 'matched' | 'missing'
-  title: string
-  keywords: string[]
-  emptyText: string
-}) {
-  const [expanded, setExpanded] = useState(false)
-  const hasOverflow = keywords.length > MAX_COLLAPSED_KEYWORDS
-  const visible =
-    hasOverflow && !expanded
-      ? keywords.slice(0, MAX_COLLAPSED_KEYWORDS)
-      : keywords
-
-  const isMatched = variant === 'matched'
-
-  return (
-    <div className="flex flex-col rounded-xl border border-[#E7E9F3] bg-[#FAFBFF] p-3 dark:border-[#23283B] dark:bg-[#121521]">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <span
-          className={cn(
-            'inline-flex items-center gap-1.5 text-[12px] font-bold whitespace-nowrap',
-            isMatched
-              ? 'text-[#027A48] dark:text-[#86EFAC]'
-              : 'text-[#B54708] dark:text-[#FDBA74]',
-          )}
-        >
-          {isMatched ? (
-            <CheckCircle2 className="size-3.5 shrink-0" />
-          ) : (
-            <AlertTriangle className="size-3.5 shrink-0" />
-          )}
-          <span>{title}</span>
-        </span>
-        <span
-          className={cn(
-            'rounded-full px-2 py-0.5 font-mono text-[10.5px] font-semibold',
-            isMatched
-              ? 'bg-[#ECFDF3] text-[#027A48] dark:bg-[#052E16] dark:text-[#86EFAC]'
-              : 'bg-[#FFFAEB] text-[#B54708] dark:bg-[#431407] dark:text-[#FDBA74]',
-          )}
-        >
-          {keywords.length}
-        </span>
-      </div>
-
-      {keywords.length > 0 ? (
-        <>
-          <div className="flex flex-wrap gap-1.5">
-            {visible.map((kw) => (
-              <span
-                key={kw}
-                className={cn(
-                  'inline-flex items-center rounded-md border px-2 py-0.5 text-[11.5px] font-medium leading-snug',
-                  isMatched
-                    ? 'border-[#A6F4C5] bg-[#ECFDF3] text-[#027A48] dark:border-[#166534] dark:bg-[#052E16] dark:text-[#86EFAC]'
-                    : 'border-[#FEDF89] bg-[#FFFAEB] text-[#B54708] dark:border-[#9A3412] dark:bg-[#431407]/70 dark:text-[#FDBA74]',
-                )}
-              >
-                {kw}
-              </span>
-            ))}
-          </div>
-          {hasOverflow ? (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              className="mt-2 inline-flex items-center gap-0.5 self-start text-[11px] font-medium text-[#5A6ACF] hover:underline"
-            >
-              {expanded ? (
-                <>
-                  <span>收起部分标签</span>
-                  <ChevronUp className="size-3" />
-                </>
-              ) : (
-                <>
-                  <span>展开其余 {keywords.length - MAX_COLLAPSED_KEYWORDS} 项</span>
-                  <ChevronDown className="size-3" />
-                </>
-              )}
-            </button>
-          ) : null}
-        </>
-      ) : (
-        <p
-          className={cn(
-            'text-[11.5px]',
-            isMatched ? 'text-[#8C8FA8]' : 'text-[#027A48] dark:text-[#86EFAC]',
-          )}
-        >
-          {emptyText}
-        </p>
-      )}
-    </div>
-  )
-}
-
 /**
  * 可交互的 JD 匹配度诊断卡片：
  * 展示匹配度分值、命中/缺失关键词、经历相关性建议与可勾选优化清单，
@@ -266,11 +133,9 @@ export function JdDiagnosisCard({
   }
 
   function toggleAll() {
-    if (allChecked) {
-      setCheckedIds([])
-    } else {
-      setCheckedIds(diagnosis.checklist.map((item) => item.id))
-    }
+    setCheckedIds(
+      allChecked ? [] : diagnosis.checklist.map((item) => item.id),
+    )
   }
 
   return (
@@ -280,7 +145,7 @@ export function JdDiagnosisCard({
         compact ? 'p-3.5' : 'p-4.5',
       )}
     >
-      {/* 头部：左侧评分卡 + 右侧标题/摘要/进度条，不再被重诊按钮挤压成窄竖列 */}
+      {/* 头部：左侧评分卡 + 右侧标题/摘要/进度条 */}
       <div className="flex items-start gap-3.5">
         <div
           className={cn(
@@ -419,102 +284,17 @@ export function JdDiagnosisCard({
         </div>
       ) : null}
 
-      {/* 可勾选优化清单 + 一键定向改写 */}
-      {diagnosis.checklist.length > 0 ? (
-        <div className="mt-4">
-          <div className="mb-2 flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-[#14152B] dark:text-[#F1F5F9]">
-              <ListChecks className="size-3.5 text-[#5A6ACF]" />
-              可勾选优化清单（{selectedItems.length}/{diagnosis.checklist.length}）
-            </span>
-            <button
-              type="button"
-              onClick={toggleAll}
-              className="text-[11.5px] font-medium whitespace-nowrap text-[#5A6ACF] hover:underline"
-            >
-              {allChecked ? '取消全选' : '全选'}
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            {diagnosis.checklist.map((item) => {
-              const checked = checkedSet.has(item.id)
-              const priority = PRIORITY_STYLE[item.priority]
-              return (
-                <label
-                  key={item.id}
-                  className={cn(
-                    'flex cursor-pointer items-start gap-2.5 rounded-xl border px-3.5 py-2.5 transition-colors select-none',
-                    checked
-                      ? 'border-[#5A6ACF]/45 bg-[#EEF0FF]/45 dark:border-[#6366F1]/50 dark:bg-[#1E2436]/80'
-                      : 'border-[#E7E9F3] bg-white hover:bg-[#FAFBFF] dark:border-[#23283B] dark:bg-[#121521] dark:hover:bg-[#1A1F31]',
-                  )}
-                >
-                  <span
-                    className={cn(
-                      'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border transition-colors',
-                      checked
-                        ? 'border-[#5A6ACF] bg-[#5A6ACF] text-white'
-                        : 'border-[#CBD5E1] bg-white dark:border-[#334155] dark:bg-[#0F111A]',
-                    )}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleItem(item.id)}
-                      className="sr-only"
-                    />
-                    {checked ? <Check className="size-3 stroke-[2.5]" /> : null}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[12.5px] font-semibold text-[#14152B] dark:text-[#F1F5F9]">
-                        {item.title}
-                      </span>
-                      <span
-                        className={cn(
-                          'rounded border px-1.5 py-0 text-[10px] font-semibold whitespace-nowrap',
-                          priority.className,
-                        )}
-                      >
-                        {priority.label}
-                      </span>
-                      {item.section ? (
-                        <span className="rounded bg-[#F1F2F8] px-1.5 py-0 text-[10px] font-medium whitespace-nowrap text-[#565A78] dark:bg-[#23283B] dark:text-[#CBD5E1]">
-                          {item.section}
-                        </span>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 text-[12px] leading-relaxed text-[#565A78] dark:text-[#94A3B8]">
-                      {item.detail}
-                    </p>
-                  </div>
-                </label>
-              )
-            })}
-          </div>
-
-          {onExecuteChecklist ? (
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F2F8] pt-3 dark:border-[#23283B]">
-              <span className="text-[11.5px] text-[#8C8FA8]">
-                {rewriteDisabledReason
-                  ? rewriteDisabledReason
-                  : '执行后将在右侧生成待审 Diff 变更提案，确认后才会写入正文'}
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                disabled={rewriteDisabled || selectedItems.length === 0}
-                onClick={() => onExecuteChecklist(selectedItems, diagnosis)}
-                className="h-8.5 shrink-0 gap-1.5 rounded-xl bg-[#5A6ACF] px-4 text-[12.5px] font-semibold text-white hover:bg-[#4f5dbb] disabled:opacity-50"
-              >
-                <Sparkles className="size-3.5" />
-                按已选 {selectedItems.length} 项一键定向改写
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      <DiagnosisChecklist
+        diagnosis={diagnosis}
+        checkedSet={checkedSet}
+        selectedItems={selectedItems}
+        allChecked={allChecked}
+        onToggleItem={toggleItem}
+        onToggleAll={toggleAll}
+        rewriteDisabled={rewriteDisabled}
+        rewriteDisabledReason={rewriteDisabledReason}
+        onExecuteChecklist={onExecuteChecklist}
+      />
     </div>
   )
 }
